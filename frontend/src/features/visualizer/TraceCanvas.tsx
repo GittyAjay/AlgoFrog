@@ -4,7 +4,12 @@ import { useMemo } from 'react'
 import { useAtom, useAtomValue } from 'jotai'
 import { Panel } from '../../components/Panel'
 import { currentStepAtom, currentStepIndexAtom, traceAtom } from '../../state/atoms'
-import { buildTimeline, type TimelineEntry } from '../../utils/buildTimeline'
+import {
+  buildTimeline,
+  formatActionLabel,
+  formatVariableChange,
+  type TimelineEntry,
+} from '../../utils/buildTimeline'
 
 const defaultColors = {
   base: 'bg-[rgba(46,56,91,0.65)] text-[#e3ecff]',
@@ -33,6 +38,12 @@ const describeAction = (entry: TimelineEntry) => {
       return 'Algorithm produced a result.'
     case 'call':
       return 'Function call triggered helper logic.'
+    case 'swap':
+      return 'Swapped values to reorder the data set.'
+    case 'pointer':
+      return "Pointer moved to track the algorithm's position."
+    case 'log':
+      return 'Captured log output for debugging context.'
     default:
       return 'Tracking the algorithm state.'
   }
@@ -48,7 +59,13 @@ const formatChangedSummary = (entry: TimelineEntry) => {
       .join(', ')
     pieces.push(preview ? `${arrayId} (${preview})` : arrayId)
   })
-  return pieces.length ? pieces.join(' • ') : 'No data mutations this step.'
+  if (entry.variableChanges.length) {
+    const variablePieces = entry.variableChanges.slice(0, 2).map((change) => formatVariableChange(change))
+    const extra = entry.variableChanges.length - variablePieces.length
+    const variablesSummary = `Variables: ${variablePieces.join('; ')}${extra > 0 ? `, +${extra} more` : ''}`
+    pieces.push(variablesSummary)
+  }
+  return pieces.length ? pieces.join(' • ') : 'No state mutations this step.'
 }
 
 const Cell = ({
@@ -96,7 +113,7 @@ const StepHighlights = ({ entry, previous }: { entry: TimelineEntry; previous: T
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <p className="text-[11px] uppercase tracking-[0.35em] text-white/40">
-            {entry.step.action} · Line {entry.step.line}
+            {formatActionLabel(entry.step.action)} · Line {entry.step.line}
           </p>
           <h3 className="mt-1 text-xl font-semibold text-white">{entry.summary}</h3>
           <p className="mt-2 text-sm text-[#B9C7FF]">{describeAction(entry)}</p>
@@ -192,7 +209,7 @@ const StepTrail = ({ entries, variant }: { entries: TimelineEntry[]; variant: 'p
           <li key={entry.step.id ?? `trail-${entry.step.index}`} className="rounded-lg bg-white/5 px-3 py-2">
             <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.3em] text-white/40">
               <span>Step {entry.step.index + 1}</span>
-              <span>{entry.step.action}</span>
+              <span>{formatActionLabel(entry.step.action)}</span>
             </div>
             <p className="mt-1 font-medium text-white/80">{entry.summary}</p>
           </li>
@@ -270,7 +287,7 @@ export function TraceCanvas() {
                   Line {currentStep.line}
                 </span>
                 <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 font-mono uppercase tracking-[0.3em]">
-                  {currentStep.action}
+                  {formatActionLabel(currentStep.action)}
                 </span>
               </div>
             ) : null}

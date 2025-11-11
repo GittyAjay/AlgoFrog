@@ -4,10 +4,15 @@ import { useAtom, useAtomValue } from 'jotai'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import type { ChangeEvent } from 'react'
 import type { editor as MonacoEditor } from 'monaco-editor'
-import { codeAtom, activeLanguageAtom, initialInputAtom, traceAtom, currentStepAtom, currentStepIndexAtom } from '../../state/atoms'
+import { codeAtom, activeLanguageAtom, initialInputAtom, traceAtom, currentStepIndexAtom } from '../../state/atoms'
 import { useTraceRunner } from '../../hooks/useTraceRunner'
 import { Panel } from '../../components/Panel'
-import { buildTimeline, type TimelineEntry } from '../../utils/buildTimeline'
+import {
+  buildTimeline,
+  formatActionLabel,
+  formatVariableChange,
+  type TimelineEntry,
+} from '../../utils/buildTimeline'
 import clsx from 'classnames'
 import { createRoot, type Root } from 'react-dom/client'
 
@@ -31,7 +36,13 @@ const formatChangedSummary = (entry: TimelineEntry) => {
       .join(', ')
     segments.push(preview ? `${arrayId} (${preview})` : arrayId)
   })
-  return segments.length ? segments.join(' · ') : 'No data mutations in this step.'
+  if (entry.variableChanges.length) {
+    const changes = entry.variableChanges.slice(0, 2).map((change) => formatVariableChange(change))
+    const extra = entry.variableChanges.length - changes.length
+    const variablesSummary = `Variables: ${changes.join('; ')}${extra > 0 ? `, +${extra} more` : ''}`
+    segments.push(variablesSummary)
+  }
+  return segments.length ? segments.join(' · ') : 'No state changes recorded in this step.'
 }
 
 const describeAction = (entry: TimelineEntry) => {
@@ -46,6 +57,12 @@ const describeAction = (entry: TimelineEntry) => {
       return 'Final value returned here.'
     case 'call':
       return 'Helper function invoked to continue the logic.'
+    case 'swap':
+      return 'Swapped two positions to reorder elements.'
+    case 'pointer':
+      return "Pointer moved to track the algorithm's focus."
+    case 'log':
+      return 'Logged information for diagnostic insight.'
     default:
       return 'Tracking the current operation.'
   }
@@ -61,47 +78,103 @@ const InlineDryRunCard = ({
   totalSteps: number
 }) => {
   return (
-    <div className="dryrun-widget shadow-xl shadow-black/40">
-      <header className="flex items-center justify-between gap-3">
-        <div>
-          <p className="text-[10px] uppercase tracking-[0.4em] text-white/40">
-            {entry.step.action} · Line {entry.step.line}
+    <div className="dryrun-widget">
+      <header className="flex items-start justify-between gap-4">
+        <div className="space-y-1">
+          <p className="text-[10px] uppercase tracking-[0.4em] text-white/50">
+            {formatActionLabel(entry.step.action)} · Line {entry.step.line}
           </p>
-          <h3 className="mt-1 text-base font-semibold text-white">{entry.summary}</h3>
+          <h3 className="text-lg font-semibold text-white leading-snug">{entry.summary}</h3>
         </div>
-        <span className="rounded-full border border-white/10 bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.3em] text-white/70">
+        <span className="rounded-full border border-white/10 bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.3em] text-white/85">
           Step {entry.step.index + 1}/{totalSteps}
         </span>
       </header>
 
-      <section className="mt-3 grid gap-3 lg:grid-cols-2">
-        <div className="rounded-xl border border-white/10 bg-black/25 p-3 text-xs text-white/70">
-          <p className="text-[10px] uppercase tracking-[0.3em] text-white/40">What changed</p>
-          <p className="mt-1 leading-relaxed">{formatChangedSummary(entry)}</p>
+      <section className="mt-3 grid gap-3 sm:grid-cols-2">
+        <div className="rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-white/75">
+          <p className="text-[10px] uppercase tracking-[0.3em] text-white/50">What changed</p>
+          <p className="mt-1 leading-relaxed text-white/90">{formatChangedSummary(entry)}</p>
         </div>
-        <div className="rounded-xl border border-white/10 bg-black/25 p-3 text-xs text-white/70">
-          <p className="text-[10px] uppercase tracking-[0.3em] text-white/40">Why it matters</p>
-          <p className="mt-1 leading-relaxed">{describeAction(entry)}</p>
+        <div className="rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-white/75">
+          <p className="text-[10px] uppercase tracking-[0.3em] text-white/50">Why it matters</p>
+          <p className="mt-1 leading-relaxed text-white/90">{describeAction(entry)}</p>
         </div>
       </section>
 
       {entry.step.variables.length ? (
-        <section className="mt-3 grid gap-2 lg:grid-cols-3">
-          {entry.step.variables.map((variable) => (
-            <div key={variable.name} className="rounded-lg border border-white/10 bg-white/5 p-2 text-xs text-white/80">
-              <p className="text-[10px] uppercase tracking-[0.3em] text-white/40">{variable.name}</p>
-              <p className="mt-1 font-mono text-sm text-white">
-                {variable.value === undefined ? '—' : JSON.stringify(variable.value)}
-              </p>
-            </div>
-          ))}
+        <section className="mt-3 space-y-2">
+          <p className="text-[10px] uppercase tracking-[0.3em] text-white/50">Variables</p>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {entry.step.variables.map((variable) => (
+              <div key={variable.name} className="rounded-lg border border-white/10 bg-white/8 p-2 text-xs text-white/80">
+                <p className="text-[10px] uppercase tracking-[0.3em] text-white/50">{variable.name}</p>
+                <p className="mt-1 font-mono text-sm text-white">
+                  {variable.value === undefined ? '—' : JSON.stringify(variable.value)}
+                </p>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
+      {entry.step.arrays.length ? (
+        <section className="mt-3 space-y-3">
+          <p className="text-[10px] uppercase tracking-[0.3em] text-white/50">Arrays</p>
+          {entry.step.arrays.map((array) => {
+            const changedSet = entry.changed.get(array.id) ?? new Set<number>()
+            const cumulativeSet = entry.cumulative.get(array.id) ?? new Set<number>()
+            const touchedSet = new Set<number>()
+            cumulativeSet.forEach((value) => {
+              if (!changedSet.has(value)) touchedSet.add(value)
+            })
+            const pointers = Object.entries(array.pointerMap ?? {})
+
+            return (
+              <div key={`${entry.step.id ?? entry.step.index}-${array.id}`} className="rounded-xl border border-white/10 bg-white/10 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] uppercase tracking-[0.3em] text-white/50">
+                  <span>{array.label}</span>
+                  {pointers.length ? (
+                    <div className="flex flex-wrap gap-2">
+                      {pointers.map(([name, idx]) => (
+                        <span
+                          key={name}
+                          className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-white/10 px-2 py-1 text-[10px] tracking-[0.25em] text-white/75"
+                        >
+                          {name} → {idx}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                  {array.values.map((value, arrayIndex) => (
+                    <div
+                      key={`${array.id}-${arrayIndex}`}
+                      className={clsx(
+                        'flex flex-col items-center justify-center rounded-lg border px-2 py-2 text-sm font-semibold transition-all',
+                        changedSet.has(arrayIndex)
+                          ? 'border-[#7C8CFF] bg-[#7C8CFF]/25 text-white shadow-[0_0_12px_rgba(124,140,255,0.45)]'
+                          : touchedSet.has(arrayIndex)
+                            ? 'border-white/20 bg-white/10 text-white/90'
+                            : 'border-white/10 bg-white/5 text-white/80',
+                      )}
+                    >
+                      <span className="font-mono text-base">{String(value)}</span>
+                      <span className="text-[10px] uppercase tracking-[0.3em] text-white/50">#{arrayIndex}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )
+          })}
         </section>
       ) : null}
 
       {previous ? (
-        <footer className="mt-3 rounded-lg border border-white/10 bg-black/20 p-2 text-xs text-white/60">
-          <p className="text-[10px] uppercase tracking-[0.3em] text-white/30">Previously</p>
-          <p className="mt-1 leading-relaxed">{previous.summary}</p>
+        <footer className="mt-3 rounded-lg border border-white/10 bg-white/5 p-3 text-xs text-white/70">
+          <p className="text-[10px] uppercase tracking-[0.3em] text-white/50">Previously</p>
+          <p className="mt-1 leading-relaxed text-white/90">{previous.summary}</p>
         </footer>
       ) : null}
     </div>
@@ -113,7 +186,6 @@ export function CodeEditor() {
   const [language] = useAtom(activeLanguageAtom)
   const [input, setInput] = useAtom(initialInputAtom)
   const trace = useAtomValue(traceAtom)
-  const currentStep = useAtomValue(currentStepAtom)
   const [currentIndex, setCurrentIndex] = useAtom(currentStepIndexAtom)
   const { run, isPending } = useTraceRunner()
   const monacoInstance = useMonaco()
@@ -161,6 +233,25 @@ export function CodeEditor() {
     const monaco = monacoInstance
     if (!editorInstance || !monaco) return
 
+    const adjustWidgetPosition = () => {
+      const widgetNode = widgetElementRef.current
+      const editorNode = editorInstance.getDomNode()
+      if (!widgetNode || !editorNode) return
+      const editorRect = editorNode.getBoundingClientRect()
+      const widgetRect = widgetNode.getBoundingClientRect()
+      const padding = 16
+      let offsetY = 0
+
+      if (widgetRect.bottom > editorRect.bottom - padding) {
+        offsetY = editorRect.bottom - padding - widgetRect.bottom
+      }
+      if (widgetRect.top + offsetY < editorRect.top + padding) {
+        offsetY += editorRect.top + padding - (widgetRect.top + offsetY)
+      }
+
+      widgetNode.style.setProperty('--dryrun-offset-y', `${offsetY}px`)
+    }
+
     if (!currentEntry) {
       decorationIdsRef.current = editorInstance.deltaDecorations(decorationIdsRef.current, [])
       if (contentWidgetRef.current) {
@@ -169,6 +260,9 @@ export function CodeEditor() {
       }
       widgetRootRef.current?.unmount()
       widgetRootRef.current = null
+      if (widgetElementRef.current) {
+        widgetElementRef.current.style.removeProperty('--dryrun-offset-y')
+      }
       widgetElementRef.current = null
       return
     }
@@ -192,6 +286,7 @@ export function CodeEditor() {
     if (!widgetElementRef.current) {
       widgetElementRef.current = document.createElement('div')
       widgetElementRef.current.className = 'dryrun-widget-container'
+      widgetElementRef.current.style.setProperty('--dryrun-offset-y', '0px')
       widgetRootRef.current = createRoot(widgetElementRef.current)
       contentWidgetRef.current = {
         getId: () => widgetIdRef.current,
@@ -200,6 +295,7 @@ export function CodeEditor() {
           position: { lineNumber: widgetLineRef.current, column: Number.MAX_SAFE_INTEGER },
           preference: [
             monaco.editor.ContentWidgetPositionPreference.EXACT,
+            monaco.editor.ContentWidgetPositionPreference.ABOVE,
             monaco.editor.ContentWidgetPositionPreference.BELOW,
           ],
         }),
@@ -214,6 +310,20 @@ export function CodeEditor() {
 
     if (contentWidgetRef.current) {
       editorInstance.layoutContentWidget(contentWidgetRef.current)
+    }
+
+    const rafId = requestAnimationFrame(adjustWidgetPosition)
+    const disposables = [
+      editorInstance.onDidScrollChange(adjustWidgetPosition),
+      editorInstance.onDidLayoutChange(adjustWidgetPosition),
+      editorInstance.onDidContentSizeChange(adjustWidgetPosition),
+    ]
+    window.addEventListener('resize', adjustWidgetPosition)
+
+    return () => {
+      cancelAnimationFrame(rafId)
+      disposables.forEach((disposable) => disposable?.dispose())
+      window.removeEventListener('resize', adjustWidgetPosition)
     }
   }, [currentEntry, previousEntry, totalSteps, monacoInstance])
 
@@ -234,6 +344,7 @@ export function CodeEditor() {
     <Panel
       title="Algorithm Editor"
       description="Write or paste your algorithm. Run a dry run to see inline explanations next to the relevant lines."
+      allowOverflow
       action={
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-2">
@@ -314,7 +425,7 @@ export function CodeEditor() {
         </label>
       </div>
 
-      <div className="relative h-[520px] overflow-hidden rounded-xl border border-white/5 bg-black/40">
+      <div className="relative h-[520px] overflow-visible rounded-xl border border-white/5 bg-black/40">
         <Editor
           value={code}
           onChange={(value) => setCode(value ?? '')}

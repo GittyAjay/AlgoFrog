@@ -31,7 +31,8 @@ body {
 .dryrun-widget-container {
   position: absolute;
   max-width: 360px;
-  z-index: 20;
+  z-index: 1090;
+  transform: translateY(var(--dryrun-offset-y, 0px));
 }
 
 .dryrun-widget {
@@ -39,9 +40,12 @@ body {
   flex-direction: column;
   gap: 0.75rem;
   border-radius: 1rem;
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  background: linear-gradient(135deg, rgba(16, 21, 38, 0.92), rgba(13, 17, 30, 0.88));
-  padding: 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: linear-gradient(145deg, rgba(15, 20, 37, 0.94), rgba(8, 10, 18, 0.92));
+  box-shadow: 0 24px 48px rgba(6, 8, 15, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  padding: 1.25rem;
   color: #fff;
   backdrop-filter: blur(12px);
+  width: clamp(280px, 32vw, 360px);
+  pointer-events: auto;
 }

@@ -7,13 +7,15 @@ type PanelProps = {
   action?: ReactNode
   children: ReactNode
   className?: string
+  allowOverflow?: boolean
 }
 
-export function Panel({ title, description, action, children, className }: PanelProps) {
+export function Panel({ title, description, action, children, className, allowOverflow = false }: PanelProps) {
   return (
     <section
       className={cn(
-        'rounded-2xl border border-white/5 bg-surface/60 backdrop-blur-xl shadow-panel overflow-hidden',
+        'rounded-2xl border border-white/5 bg-surface/60 backdrop-blur-xl shadow-panel',
+        allowOverflow ? 'overflow-visible' : 'overflow-hidden',
         className,
       )}
     >

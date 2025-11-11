@@ -14,6 +14,6 @@ export default function App() {
           <AiExplainPanel />
         </main>
       </div>
-    </div>
+      </div>
   )
 }
