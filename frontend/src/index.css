@@ -14,8 +14,34 @@ body {
   margin: 0;
   min-height: 100vh;
   background: radial-gradient(120% 120% at 50% 0%, rgba(92, 108, 255, 0.35) 0%, rgba(9, 11, 18, 0.9) 55%, #06070d 100%);
-}
+  }
 
 #root {
   min-height: 100vh;
+}
+
+.monaco-editor .dryrun-line-highlight {
+  background: rgba(92, 108, 255, 0.18);
+}
+
+.monaco-editor .dryrun-gutter-highlight {
+  border-right: 3px solid rgba(92, 108, 255, 0.65);
+}
+
+.dryrun-widget-container {
+  position: absolute;
+  max-width: 360px;
+  z-index: 20;
+}
+
+.dryrun-widget {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  border-radius: 1rem;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: linear-gradient(135deg, rgba(16, 21, 38, 0.92), rgba(13, 17, 30, 0.88));
+  padding: 1rem;
+  color: #fff;
+  backdrop-filter: blur(12px);
 }

@@ -21,6 +21,152 @@ type RawTraceEntry = {
   }
 }
 
+function parseInput(raw: string | undefined): unknown {
+  if (raw == null) return null
+  const trimmed = raw.trim()
+  if (!trimmed.length) return null
+  try {
+    return JSON.parse(trimmed)
+  } catch {
+    return raw
+  }
+}
+
+function normaliseToLines(input: unknown): string[] {
+  if (input == null) return []
+  if (Array.isArray(input)) {
+    return input.map((item) => (typeof item === 'string' ? item : JSON.stringify(item)))
+  }
+  if (typeof input === 'string') {
+    return input.split(/\r?\n/).filter((line) => line.length > 0)
+  }
+  if (typeof input === 'object') {
+    return [JSON.stringify(input)]
+  }
+  return [String(input)]
+}
+
+function createReadlineModule(input: unknown) {
+  const baseLines = normaliseToLines(input)
+
+  const createInterface = () => {
+    const lines = [...baseLines]
+    const listeners: Record<string, Set<(value?: string) => void>> = {
+      line: new Set(),
+      close: new Set(),
+    }
+    let closed = false
+
+    const takeNext = (): string | undefined => {
+      if (!lines.length) return undefined
+      const value = lines.shift()
+      return value === undefined ? undefined : String(value)
+    }
+
+    const emit = (event: 'line' | 'close', value?: string) => {
+      if (!listeners[event]) return
+      listeners[event].forEach((handler) => {
+        try {
+          handler(value)
+        } catch (error) {
+          logger.warn({ err: error }, '[AlgoVision] Readline handler threw error')
+        }
+      })
+    }
+
+    const iface: {
+      question: (query: string, callback?: (answer: string) => void) => Promise<string> | void
+      on: (event: 'line' | 'close', handler: (answer?: string) => void) => typeof iface
+      once: (event: 'line' | 'close', handler: (answer?: string) => void) => typeof iface
+      close: () => void
+      prompt: () => typeof iface
+      setPrompt: () => typeof iface
+      pause: () => typeof iface
+      resume: () => typeof iface
+      [Symbol.asyncIterator]: () => AsyncGenerator<string, void, unknown>
+    } = {
+      question(query: string, callback?: (answer: string) => void) {
+        const answer = takeNext()
+        const payload = answer ?? ''
+        if (callback) {
+          setTimeout(() => callback(payload), 0)
+          return
+        }
+        return Promise.resolve(payload)
+      },
+      on(event, handler) {
+        listeners[event]?.add(handler)
+        return iface
+      },
+      once(event, handler) {
+        const wrapper = (value?: string) => {
+          listeners[event]?.delete(wrapper)
+          handler(value)
+        }
+        listeners[event]?.add(wrapper)
+        return iface
+      },
+      close() {
+        if (closed) return
+        closed = true
+        emit('close')
+      },
+      prompt() {
+        const answer = takeNext()
+        if (answer !== undefined) {
+          emit('line', answer)
+        } else {
+          emit('close')
+        }
+        return iface
+      },
+      setPrompt() {
+        return iface
+      },
+      pause() {
+        return iface
+      },
+      resume() {
+        return iface
+      },
+      async *[Symbol.asyncIterator]() {
+        let answer = takeNext()
+        while (answer !== undefined) {
+          yield answer
+          answer = takeNext()
+        }
+      },
+    }
+
+    return iface
+  }
+
+  const moduleExports = {
+    createInterface,
+  }
+
+  const promisesExports = {
+    createInterface: () => {
+      const iface = createInterface()
+      return {
+        question(prompt: string) {
+          return iface.question(prompt) as Promise<string>
+        },
+        close: () => iface.close(),
+        [Symbol.asyncIterator]: iface[Symbol.asyncIterator].bind(iface),
+      }
+    },
+  }
+
+  return {
+    moduleExports: {
+      ...moduleExports,
+      promises: promisesExports,
+    },
+    promisesExports,
+  }
+}
+
 function normaliseTrace(entries: RawTraceEntry[], algorithmName: string, language: RunRequest['language']): ExecutionTrace {
   const steps: TraceStep[] = entries.map((entry, index) => ({
     id: entry.id ?? `step-${index}`,
@@ -53,16 +199,21 @@ export async function executeDryRun(payload: RunRequest & { algorithmName: strin
   const { code, input, algorithmName, language } = payload
   const started = Date.now()
   const { code: instrumentedCode, traceHelper } = instrumentCode(code)
+  const parsedInput = parseInput(input)
+  const readlineMock = createReadlineModule(parsedInput)
 
   const runtime = `
 'use strict';
 ${traceHelper}
 const __algo_input_raw = globalThis.__algo_input ?? '';
-let algoInput;
-try {
-  algoInput = JSON.parse(__algo_input_raw);
-} catch (error) {
-  algoInput = __algo_input_raw;
+const __algo_input_preparsed = globalThis.__algo_input_preparsed ?? null;
+let algoInput = __algo_input_preparsed;
+if (algoInput === null) {
+  try {
+    algoInput = JSON.parse(__algo_input_raw);
+  } catch (error) {
+    algoInput = __algo_input_raw;
+  }
 }
 globalThis.getAlgoInput = () => algoInput;
 globalThis.__emitTrace = () => __flushTrace();
@@ -80,9 +231,14 @@ module.exports = async function run() {
     console: 'redirect',
     sandbox: {
       __algo_input: input ?? '',
+      __algo_input_preparsed: parsedInput ?? null,
     },
     require: {
       external: false,
+      mock: {
+        readline: readlineMock.moduleExports,
+        'readline/promises': readlineMock.promisesExports,
+      },
     },
     timeout: 2000,
     eval: false,
