@@ -46,6 +46,25 @@ body {
   padding: 1.25rem;
   color: #fff;
   backdrop-filter: blur(12px);
-  width: clamp(280px, 32vw, 360px);
+  width: clamp(320px, 38vw, 420px);
   pointer-events: auto;
+  max-height: clamp(320px, 70vh, 680px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding-bottom: 1.75rem;
+  scroll-padding-bottom: 1.5rem;
+  scrollbar-gutter: stable both-edges;
+}
+
+.dryrun-widget::-webkit-scrollbar {
+  width: 8px;
+}
+
+.dryrun-widget::-webkit-scrollbar-thumb {
+  background-color: rgba(255, 255, 255, 0.2);
+  border-radius: 4px;
+}
+
+.dryrun-widget::-webkit-scrollbar-track {
+  background: transparent;
 }

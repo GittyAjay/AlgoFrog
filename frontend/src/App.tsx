@@ -1,7 +1,6 @@
 import { AppHeader } from './components/AppHeader'
 import { AiExplainPanel } from './features/ai/AiExplainPanel'
 import { CodeEditor } from './features/editor/CodeEditor'
-import { ExampleLibrary } from './features/examples/ExampleLibrary'
 
 export default function App() {
   return (
@@ -10,7 +9,6 @@ export default function App() {
         <AppHeader />
         <main className="flex flex-col gap-6">
           <CodeEditor />
-          <ExampleLibrary />
           <AiExplainPanel />
         </main>
       </div>

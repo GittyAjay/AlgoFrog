@@ -79,26 +79,26 @@ const InlineDryRunCard = ({
 }) => {
   return (
     <div className="dryrun-widget">
-      <header className="flex items-start justify-between gap-4">
+      <header className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
           <p className="text-[10px] uppercase tracking-[0.4em] text-white/50">
             {formatActionLabel(entry.step.action)} · Line {entry.step.line}
           </p>
-          <h3 className="text-lg font-semibold text-white leading-snug">{entry.summary}</h3>
+          <h3 className="text-xl font-semibold text-white leading-tight">{entry.summary}</h3>
         </div>
-        <span className="rounded-full border border-white/10 bg-white/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.3em] text-white/85">
+        <span className="rounded-full border border-white/10 bg-white/10 px-4 py-1 text-[11px] font-semibold uppercase tracking-[0.3em] text-white/85">
           Step {entry.step.index + 1}/{totalSteps}
         </span>
       </header>
 
-      <section className="mt-3 grid gap-3 sm:grid-cols-2">
-        <div className="rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-white/75">
-          <p className="text-[10px] uppercase tracking-[0.3em] text-white/50">What changed</p>
-          <p className="mt-1 leading-relaxed text-white/90">{formatChangedSummary(entry)}</p>
+      <section className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="rounded-2xl border border-white/10 bg-white/5 p-4 text-xs text-white/80">
+          <p className="text-[10px] uppercase tracking-[0.3em] text-white/55">What changed</p>
+          <p className="mt-2 text-sm leading-relaxed text-white/90">{formatChangedSummary(entry)}</p>
         </div>
-        <div className="rounded-xl border border-white/10 bg-white/5 p-3 text-xs text-white/75">
-          <p className="text-[10px] uppercase tracking-[0.3em] text-white/50">Why it matters</p>
-          <p className="mt-1 leading-relaxed text-white/90">{describeAction(entry)}</p>
+        <div className="rounded-2xl border border-white/10 bg-white/5 p-4 text-xs text-white/80">
+          <p className="text-[10px] uppercase tracking-[0.3em] text-white/55">Why it matters</p>
+          <p className="mt-2 text-sm leading-relaxed text-white/90">{describeAction(entry)}</p>
         </div>
       </section>
 
@@ -119,7 +119,7 @@ const InlineDryRunCard = ({
       ) : null}
 
       {entry.step.arrays.length ? (
-        <section className="mt-3 space-y-3">
+        <section className="mt-4 space-y-3">
           <p className="text-[10px] uppercase tracking-[0.3em] text-white/50">Arrays</p>
           {entry.step.arrays.map((array) => {
             const changedSet = entry.changed.get(array.id) ?? new Set<number>()
@@ -131,8 +131,8 @@ const InlineDryRunCard = ({
             const pointers = Object.entries(array.pointerMap ?? {})
 
             return (
-              <div key={`${entry.step.id ?? entry.step.index}-${array.id}`} className="rounded-xl border border-white/10 bg-white/10 p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] uppercase tracking-[0.3em] text-white/50">
+              <div key={`${entry.step.id ?? entry.step.index}-${array.id}`} className="rounded-2xl border border-white/10 bg-white/8 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 text-[10px] uppercase tracking-[0.3em] text-white/55">
                   <span>{array.label}</span>
                   {pointers.length ? (
                     <div className="flex flex-wrap gap-2">
@@ -147,7 +147,7 @@ const InlineDryRunCard = ({
                     </div>
                   ) : null}
                 </div>
-                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
+                <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-4">
                   {array.values.map((value, arrayIndex) => (
                     <div
                       key={`${array.id}-${arrayIndex}`}
@@ -172,9 +172,9 @@ const InlineDryRunCard = ({
       ) : null}
 
       {previous ? (
-        <footer className="mt-3 rounded-lg border border-white/10 bg-white/5 p-3 text-xs text-white/70">
-          <p className="text-[10px] uppercase tracking-[0.3em] text-white/50">Previously</p>
-          <p className="mt-1 leading-relaxed text-white/90">{previous.summary}</p>
+        <footer className="mt-4 rounded-2xl border border-white/10 bg-white/5 p-4 text-xs text-white/75">
+          <p className="text-[10px] uppercase tracking-[0.3em] text-white/55">Previously</p>
+          <p className="mt-2 text-sm leading-relaxed text-white/90">{previous.summary}</p>
         </footer>
       ) : null}
     </div>
@@ -238,15 +238,22 @@ export function CodeEditor() {
       const editorNode = editorInstance.getDomNode()
       if (!widgetNode || !editorNode) return
       const editorRect = editorNode.getBoundingClientRect()
+      const padding = 20
+      const availableHeight = Math.max(240, editorRect.height - padding * 2)
+
+      widgetNode.style.maxHeight = `${Math.floor(availableHeight)}px`
+
       const widgetRect = widgetNode.getBoundingClientRect()
-      const padding = 16
       let offsetY = 0
 
-      if (widgetRect.bottom > editorRect.bottom - padding) {
-        offsetY = editorRect.bottom - padding - widgetRect.bottom
+      const bottomOverflow = widgetRect.bottom - (editorRect.bottom - padding)
+      if (bottomOverflow > 0) {
+        offsetY -= bottomOverflow
       }
-      if (widgetRect.top + offsetY < editorRect.top + padding) {
-        offsetY += editorRect.top + padding - (widgetRect.top + offsetY)
+
+      const topOverflow = editorRect.top + padding - (widgetRect.top + offsetY)
+      if (topOverflow > 0) {
+        offsetY += topOverflow
       }
 
       widgetNode.style.setProperty('--dryrun-offset-y', `${offsetY}px`)
