@@ -91,7 +91,7 @@ const InlineDryRunCard = ({
         </span>
       </header>
 
-      <section className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <section className="mt-4 grid gap-4 lg:grid-cols-[repeat(3,minmax(0,1fr))]">
         <div className="rounded-2xl border border-white/10 bg-white/5 p-4 text-xs text-white/80">
           <p className="text-[10px] uppercase tracking-[0.3em] text-white/55">What changed</p>
           <p className="mt-2 text-sm leading-relaxed text-white/90">{formatChangedSummary(entry)}</p>
@@ -100,6 +100,12 @@ const InlineDryRunCard = ({
           <p className="text-[10px] uppercase tracking-[0.3em] text-white/55">Why it matters</p>
           <p className="mt-2 text-sm leading-relaxed text-white/90">{describeAction(entry)}</p>
         </div>
+        {previous ? (
+          <div className="rounded-2xl border border-white/10 bg-white/5 p-4 text-xs text-white/75">
+            <p className="text-[10px] uppercase tracking-[0.3em] text-white/55">Previously</p>
+            <p className="mt-2 text-sm leading-relaxed text-white/90">{previous.summary}</p>
+          </div>
+        ) : null}
       </section>
 
       {entry.step.variables.length ? (
@@ -147,12 +153,12 @@ const InlineDryRunCard = ({
                     </div>
                   ) : null}
                 </div>
-                <div className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-3 xl:grid-cols-4">
+                <div className="mt-3 flex flex-wrap items-start gap-2">
                   {array.values.map((value, arrayIndex) => (
                     <div
                       key={`${array.id}-${arrayIndex}`}
                       className={clsx(
-                        'flex flex-col items-center justify-center rounded-lg border px-2 py-2 text-sm font-semibold transition-all',
+                        'flex min-w-[70px] flex-1 flex-col items-center justify-center rounded-lg border px-3 py-2 text-sm font-semibold transition-all',
                         changedSet.has(arrayIndex)
                           ? 'border-[#7C8CFF] bg-[#7C8CFF]/25 text-white shadow-[0_0_12px_rgba(124,140,255,0.45)]'
                           : touchedSet.has(arrayIndex)
@@ -171,12 +177,6 @@ const InlineDryRunCard = ({
         </section>
       ) : null}
 
-      {previous ? (
-        <footer className="mt-4 rounded-2xl border border-white/10 bg-white/5 p-4 text-xs text-white/75">
-          <p className="text-[10px] uppercase tracking-[0.3em] text-white/55">Previously</p>
-          <p className="mt-2 text-sm leading-relaxed text-white/90">{previous.summary}</p>
-        </footer>
-      ) : null}
     </div>
   )
 }
@@ -220,6 +220,7 @@ export function CodeEditor() {
 
   const goPrevious = useCallback(() => goTo(currentIndex - 1), [goTo, currentIndex])
   const goNext = useCallback(() => goTo(currentIndex + 1), [goTo, currentIndex])
+  const resetSteps = useCallback(() => goTo(0), [goTo])
 
   const onEditorMount = useCallback(
     (editorInstance: MonacoEditor.IStandaloneCodeEditor) => {
@@ -256,7 +257,7 @@ export function CodeEditor() {
         offsetY += topOverflow
       }
 
-      widgetNode.style.setProperty('--dryrun-offset-y', `${offsetY}px`)
+      widgetNode.style.setProperty('--dryrun-offset-y', `${offsetY - 12}px`)
     }
 
     if (!currentEntry) {
@@ -301,8 +302,8 @@ export function CodeEditor() {
         getPosition: () => ({
           position: { lineNumber: widgetLineRef.current, column: Number.MAX_SAFE_INTEGER },
           preference: [
-            monaco.editor.ContentWidgetPositionPreference.EXACT,
             monaco.editor.ContentWidgetPositionPreference.ABOVE,
+            monaco.editor.ContentWidgetPositionPreference.EXACT,
             monaco.editor.ContentWidgetPositionPreference.BELOW,
           ],
         }),
@@ -377,6 +378,20 @@ export function CodeEditor() {
           <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-1 text-xs text-white/70">
             <button
               type="button"
+              onClick={resetSteps}
+              disabled={!totalSteps || safeIndex === 0}
+              className={clsx(
+                'inline-flex items-center justify-center rounded-lg border border-white/10 px-2 py-1 transition',
+                safeIndex === 0 || !totalSteps
+                  ? 'cursor-not-allowed opacity-50'
+                  : 'hover:border-white/30 hover:text-white',
+              )}
+              title="Reset to first step"
+            >
+              Reset
+            </button>
+            <button
+              type="button"
               onClick={goPrevious}
               disabled={!totalSteps || safeIndex <= 0}
               className={clsx(
@@ -432,7 +447,7 @@ export function CodeEditor() {
         </label>
       </div>
 
-      <div className="relative h-[520px] overflow-visible rounded-xl border border-white/5 bg-black/40">
+      <div className="relative h-[calc(100vh-280px)] min-h-[520px] overflow-visible rounded-xl border border-white/5 bg-black/40">
         <Editor
           value={code}
           onChange={(value) => setCode(value ?? '')}
