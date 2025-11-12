@@ -83,17 +83,32 @@ const InlineDryRunCard = ({
 }) => {
   const [aiSummary, setAiSummary] = useState<string | null>(null)
   const [aiError, setAiError] = useState<string | null>(null)
-  const [aiLoading, setAiLoading] = useState(false)
+  const [isLoading, setIsLoading] = useState(false)
+  const explanationCacheRef = useRef<Map<string, string>>(new Map())
+  const cacheKey = trace ? `${trace.algorithmName}-${entry.step.index}` : null
 
   useEffect(() => {
-    setAiSummary(null)
+    if (!cacheKey) {
+      setAiSummary(null)
+      setAiError(null)
+      setIsLoading(false)
+      return
+    }
+    const cached = explanationCacheRef.current.get(cacheKey) ?? null
+    setAiSummary(cached)
     setAiError(null)
-    setAiLoading(false)
-  }, [entry.step.id])
+    setIsLoading(false)
+  }, [cacheKey])
 
   const handleExplain = async () => {
-    if (!trace || aiLoading) return
-    setAiLoading(true)
+    if (!trace || !cacheKey || isLoading) return
+    const cached = explanationCacheRef.current.get(cacheKey)
+    if (cached) {
+      setAiSummary(cached)
+      setAiError(null)
+      return
+    }
+    setIsLoading(true)
     setAiError(null)
     try {
       const response = await explainTrace({
@@ -103,13 +118,15 @@ const InlineDryRunCard = ({
           entry.step.description ??
           `Explain why this condition/step (action "${entry.step.action}" on line ${entry.step.line}) is required.`,
       })
-      setAiSummary(response.reasoning.trim())
+      const summary = response.reasoning.trim()
+      explanationCacheRef.current.set(cacheKey, summary)
+      setAiSummary(summary)
     } catch (error) {
       setAiError(
         error instanceof Error ? error.message : 'Unable to fetch AI insight. Please try again in a moment.',
       )
     } finally {
-      setAiLoading(false)
+      setIsLoading(false)
     }
   }
 
@@ -142,15 +159,15 @@ const InlineDryRunCard = ({
               <button
                 type="button"
                 onClick={handleExplain}
-                disabled={!trace || aiLoading}
+                disabled={!trace || isLoading}
                 className={clsx(
                   'inline-flex items-center gap-2 rounded-lg border border-white/15 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.25em] transition',
-                  !trace || aiLoading
+                  !trace || isLoading
                     ? 'cursor-not-allowed opacity-50'
                     : 'hover:border-white/35 hover:text-white',
                 )}
               >
-                {aiLoading ? 'Summarising…' : 'AI Explain'}
+                {isLoading ? 'Summarising…' : 'AI Explain'}
               </button>
             )}
             {aiError ? <p className="mt-2 text-xs text-rose-300">{aiError}</p> : null}
