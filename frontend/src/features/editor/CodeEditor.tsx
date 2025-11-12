@@ -1,7 +1,7 @@
 import Editor, { useMonaco } from '@monaco-editor/react'
 import { Play, RotateCcw, ChevronLeft, ChevronRight } from 'lucide-react'
 import { useAtom, useAtomValue } from 'jotai'
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import type { editor as MonacoEditor } from 'monaco-editor'
 import { codeAtom, activeLanguageAtom, initialInputAtom, traceAtom, currentStepIndexAtom } from '../../state/atoms'
@@ -15,6 +15,8 @@ import {
 } from '../../utils/buildTimeline'
 import clsx from 'classnames'
 import { createRoot, type Root } from 'react-dom/client'
+import { explainTrace } from '../../lib/api-client'
+import type { ExecutionTrace } from '../../types'
 
 const playgroundOptions = {
   fontSize: 14,
@@ -48,23 +50,23 @@ const formatChangedSummary = (entry: TimelineEntry) => {
 const describeAction = (entry: TimelineEntry) => {
   switch (entry.step.action) {
     case 'assign':
-      return 'Assignment updates the working data.'
+      return 'Value updated.'
     case 'compare':
-      return 'Comparison decides how the algorithm branches.'
+      return 'Check controls flow.'
     case 'loop':
-      return 'Loop iteration keeps progressing through the input.'
+      return 'Loop continues.'
     case 'return':
-      return 'Final value returned here.'
+      return 'Return result.'
     case 'call':
-      return 'Helper function invoked to continue the logic.'
+      return 'Function called.'
     case 'swap':
-      return 'Swapped two positions to reorder elements.'
+      return 'Swapped entries.'
     case 'pointer':
-      return "Pointer moved to track the algorithm's focus."
+      return 'Pointer moved.'
     case 'log':
-      return 'Logged information for diagnostic insight.'
+      return 'Logged output.'
     default:
-      return 'Tracking the current operation.'
+      return 'Operation recorded.'
   }
 }
 
@@ -72,11 +74,45 @@ const InlineDryRunCard = ({
   entry,
   previous,
   totalSteps,
+  trace,
 }: {
   entry: TimelineEntry
   previous: TimelineEntry | null
   totalSteps: number
+  trace: ExecutionTrace | null
 }) => {
+  const [aiSummary, setAiSummary] = useState<string | null>(null)
+  const [aiError, setAiError] = useState<string | null>(null)
+  const [aiLoading, setAiLoading] = useState(false)
+
+  useEffect(() => {
+    setAiSummary(null)
+    setAiError(null)
+    setAiLoading(false)
+  }, [entry.step.id])
+
+  const handleExplain = async () => {
+    if (!trace || aiLoading) return
+    setAiLoading(true)
+    setAiError(null)
+    try {
+      const response = await explainTrace({
+        trace,
+        focusStepIndex: entry.step.index,
+        question:
+          entry.step.description ??
+          `Explain why this condition/step (action "${entry.step.action}" on line ${entry.step.line}) is required.`,
+      })
+      setAiSummary(response.reasoning.trim())
+    } catch (error) {
+      setAiError(
+        error instanceof Error ? error.message : 'Unable to fetch AI insight. Please try again in a moment.',
+      )
+    } finally {
+      setAiLoading(false)
+    }
+  }
+
   return (
     <div className="dryrun-widget">
       <header className="flex flex-wrap items-start justify-between gap-4">
@@ -99,6 +135,26 @@ const InlineDryRunCard = ({
         <div className="rounded-2xl border border-white/10 bg-white/5 p-4 text-xs text-white/80">
           <p className="text-[10px] uppercase tracking-[0.3em] text-white/55">Why it matters</p>
           <p className="mt-2 text-sm leading-relaxed text-white/90">{describeAction(entry)}</p>
+          <div className="mt-3 border-t border-white/10 pt-3">
+            {aiSummary ? (
+              <p className="text-xs leading-relaxed text-white/80 whitespace-pre-wrap">{aiSummary}</p>
+            ) : (
+              <button
+                type="button"
+                onClick={handleExplain}
+                disabled={!trace || aiLoading}
+                className={clsx(
+                  'inline-flex items-center gap-2 rounded-lg border border-white/15 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.25em] transition',
+                  !trace || aiLoading
+                    ? 'cursor-not-allowed opacity-50'
+                    : 'hover:border-white/35 hover:text-white',
+                )}
+              >
+                {aiLoading ? 'Summarising…' : 'AI Explain'}
+              </button>
+            )}
+            {aiError ? <p className="mt-2 text-xs text-rose-300">{aiError}</p> : null}
+          </div>
         </div>
         {previous ? (
           <div className="rounded-2xl border border-white/10 bg-white/5 p-4 text-xs text-white/75">
@@ -313,7 +369,7 @@ export function CodeEditor() {
     }
 
     widgetRootRef.current?.render(
-      <InlineDryRunCard entry={currentEntry} previous={previousEntry} totalSteps={totalSteps} />,
+      <InlineDryRunCard entry={currentEntry} previous={previousEntry} totalSteps={totalSteps} trace={trace} />,
     )
 
     if (contentWidgetRef.current) {
@@ -333,7 +389,7 @@ export function CodeEditor() {
       disposables.forEach((disposable) => disposable?.dispose())
       window.removeEventListener('resize', adjustWidgetPosition)
     }
-  }, [currentEntry, previousEntry, totalSteps, monacoInstance])
+  }, [currentEntry, previousEntry, totalSteps, monacoInstance, trace])
 
   useEffect(() => {
     return () => {
