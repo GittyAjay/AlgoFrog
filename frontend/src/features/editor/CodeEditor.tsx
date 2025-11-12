@@ -18,6 +18,7 @@ import { createPortal } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { explainTrace } from '../../lib/api-client'
 import type { ExecutionTrace } from '../../types'
+import type { FormEvent } from 'react'
 
 const playgroundOptions = {
   fontSize: 14,
@@ -154,9 +155,9 @@ ${trimmedSource}
 \`\`\`
 
 Write a short explanation using plain language. Structure it like this:
-• **What this line does** (1 sentence)
-• **Mini-example** using the current values (left=${entry.step.variables.find((v) => v.name === 'left')?.value ?? '?'} etc.) to show how the condition works
-• **What goes wrong if removed or changed** (1–2 sentences)
+• What this line does (1 sentence).
+• Mini-example using the current values (left=${entry.step.variables.find((v) => v.name === 'left')?.value ?? '?'} etc.) to show how the condition works.
+• What goes wrong if removed or changed (1–2 sentences).
 
 Prefer bullets or short sentences over long paragraphs. Avoid generic phrases such as "loop iterates"; be specific about the condition and values shown above.`
 }
@@ -182,6 +183,9 @@ const InlineDryRunCard = ({
   const [aiSummary, setAiSummary] = useState<string | null>(null)
   const [aiError, setAiError] = useState<string | null>(null)
   const [aiLoading, setAiLoading] = useState(false)
+  const [chatHistory, setChatHistory] = useState<{ id: string; role: 'user' | 'assistant'; content: string }[]>([])
+  const [chatInput, setChatInput] = useState('')
+  const [chatLoading, setChatLoading] = useState(false)
   const explanationCacheRef = useRef<Map<string, string>>(new Map())
   const cacheKey = trace ? `${trace.algorithmName}-${entry.step.index}` : null
   const [expandedCard, setExpandedCard] = useState<'changed' | 'why' | 'previous' | null>(null)
@@ -191,6 +195,9 @@ const InlineDryRunCard = ({
       setAiSummary(null)
       setAiError(null)
       setAiLoading(false)
+      setChatHistory([])
+      setChatInput('')
+      setChatLoading(false)
       return
     }
     const cached = explanationCacheRef.current.get(cacheKey) ?? null
@@ -211,15 +218,15 @@ const InlineDryRunCard = ({
     setAiError(null)
     try {
       const snippet = extractCodeSnippet(sourceCode, entry.step.line)
-    const question = buildExplainPrompt({
-      algorithmName: trace?.algorithmName ?? 'Custom Algorithm',
-      entry,
-      snippet,
-      fullSource: sourceCode,
-      changedSummary: formatChangedSummary(entry),
-      actionSummary: describeAction(entry),
-      previousSummary: previous?.summary ?? null,
-    })
+      const question = buildExplainPrompt({
+        algorithmName: trace?.algorithmName ?? 'Custom Algorithm',
+        entry,
+        snippet,
+        fullSource: sourceCode,
+        changedSummary: formatChangedSummary(entry),
+        actionSummary: describeAction(entry),
+        previousSummary: previous?.summary ?? null,
+      })
 
       const response = await explainTrace({
         trace,
@@ -235,6 +242,54 @@ const InlineDryRunCard = ({
       )
     } finally {
       setAiLoading(false)
+    }
+  }
+
+  const handleChatSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (!trace || !cacheKey || !chatInput.trim() || chatLoading) return
+    const userMessage = chatInput.trim()
+    setChatHistory((prev) => [
+      ...prev,
+      { id: `user-${Date.now()}`, role: 'user', content: userMessage },
+    ])
+    setChatInput('')
+    setChatLoading(true)
+    try {
+      const snippet = extractCodeSnippet(sourceCode, entry.step.line)
+      const question = buildExplainPrompt({
+        algorithmName: trace.algorithmName,
+        entry,
+        snippet,
+        fullSource: sourceCode,
+        changedSummary: formatChangedSummary(entry),
+        actionSummary: describeAction(entry),
+        previousSummary: previous?.summary ?? null,
+      })
+      const response = await explainTrace({
+        trace,
+        focusStepIndex: entry.step.index,
+        question: `${question}\n\nLearner follow-up question: ${userMessage}`,
+      })
+      const summary = response.reasoning.trim()
+      setChatHistory((prev) => [
+        ...prev,
+        { id: `assistant-${Date.now()}`, role: 'assistant', content: summary },
+      ])
+    } catch (error) {
+      setChatHistory((prev) => [
+        ...prev,
+        {
+          id: `error-${Date.now()}`,
+          role: 'assistant',
+          content:
+            error instanceof Error
+              ? `⚠️ ${error.message}`
+              : '⚠️ Unable to fetch an answer right now. Please try again shortly.',
+        },
+      ])
+    } finally {
+      setChatLoading(false)
     }
   }
 
@@ -306,6 +361,55 @@ const InlineDryRunCard = ({
             {aiLoading ? 'Summarising…' : 'Refresh AI Explain'}
           </button>
           {aiError ? <p className="text-xs text-rose-300">{aiError}</p> : null}
+          {expandedCard === 'why' ? (
+            <div className="mt-4 space-y-3">
+              <div className="rounded-lg border border-white/10 bg-black/30 p-3 max-h-48 overflow-y-auto">
+                {chatHistory.length === 0 ? (
+                  <p className="text-xs text-white/60">
+                    Ask a follow-up question to explore this condition further.
+                  </p>
+                ) : (
+                  <ul className="space-y-2 text-xs text-white/80">
+                    {chatHistory.map((message) => (
+                      <li
+                        key={message.id}
+                        className={clsx(
+                          'rounded-md border border-white/10 bg-white/5 p-2',
+                          message.role === 'user' ? 'text-white' : 'text-white/80',
+                        )}
+                      >
+                        <p className="uppercase tracking-[0.25em] text-[10px] text-white/40">
+                          {message.role === 'user' ? 'You' : 'AI'}
+                        </p>
+                        <p className="mt-1 whitespace-pre-wrap">{message.content}</p>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <form onSubmit={handleChatSubmit} className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={chatInput}
+                  onChange={(event) => setChatInput(event.target.value)}
+                  placeholder="Ask a follow-up question..."
+                  className="flex-1 rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-xs text-white outline-none placeholder:text-white/40 focus:border-white/40"
+                />
+                <button
+                  type="submit"
+                  disabled={chatLoading || !chatInput.trim()}
+                  className={clsx(
+                    'rounded-lg border border-white/15 px-3 py-2 text-xs uppercase tracking-[0.25em] text-white transition',
+                    chatLoading || !chatInput.trim()
+                      ? 'cursor-not-allowed opacity-50'
+                      : 'hover:border-white/35 hover:text-white',
+                  )}
+                >
+                  {chatLoading ? '…Sending' : 'Ask'}
+                </button>
+              </form>
+            </div>
+          ) : null}
         </div>
       )
     } else if (expandedCard === 'previous') {
@@ -409,6 +513,55 @@ const InlineDryRunCard = ({
               </button>
             )}
             {aiError ? <p className="mt-2 text-xs text-rose-300">{aiError}</p> : null}
+            {expandedCard === 'why' ? (
+              <div className="mt-4 space-y-3">
+                <div className="rounded-lg border border-white/10 bg-black/30 p-3 max-h-48 overflow-y-auto">
+                  {chatHistory.length === 0 ? (
+                    <p className="text-xs text-white/60">
+                      Ask a follow-up question to explore this condition further.
+                    </p>
+                  ) : (
+                    <ul className="space-y-2 text-xs text-white/80">
+                      {chatHistory.map((message) => (
+                        <li
+                          key={message.id}
+                          className={clsx(
+                            'rounded-md border border-white/10 bg-white/5 p-2',
+                            message.role === 'user' ? 'text-white' : 'text-white/80',
+                          )}
+                        >
+                          <p className="uppercase tracking-[0.25em] text-[10px] text-white/40">
+                            {message.role === 'user' ? 'You' : 'AI'}
+                          </p>
+                          <p className="mt-1 whitespace-pre-wrap">{message.content}</p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <form onSubmit={handleChatSubmit} className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={chatInput}
+                    onChange={(event) => setChatInput(event.target.value)}
+                    placeholder="Ask a follow-up question..."
+                    className="flex-1 rounded-lg border border-white/10 bg-black/40 px-3 py-2 text-xs text-white outline-none placeholder:text-white/40 focus:border-white/40"
+                  />
+                  <button
+                    type="submit"
+                    disabled={chatLoading || !chatInput.trim()}
+                    className={clsx(
+                      'rounded-lg border border-white/15 px-3 py-2 text-xs uppercase tracking-[0.25em] text-white transition',
+                      chatLoading || !chatInput.trim()
+                        ? 'cursor-not-allowed opacity-50'
+                        : 'hover:border-white/35 hover:text-white',
+                    )}
+                  >
+                    {chatLoading ? '…Sending' : 'Ask'}
+                  </button>
+                </form>
+              </div>
+            ) : null}
           </div>
         </div>
         {previous ? (

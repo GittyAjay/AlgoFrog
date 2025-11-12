@@ -6,6 +6,26 @@ import { logger } from '../utils/logger'
 
 const DEEPSEEK_ENDPOINT = 'https://api.deepseek.com/v1/chat/completions'
 
+const splitFollowUpQuestion = (request: ExplainRequest) => {
+  const originalQuestion = request.question ?? ''
+  const marker = 'Learner follow-up question:'
+  const markerIndex = originalQuestion.indexOf(marker)
+  if (markerIndex === -1) {
+    return {
+      prompt: originalQuestion,
+      followUp: null,
+    }
+  }
+
+  const prompt = originalQuestion.slice(0, markerIndex).trim()
+  const followUp = originalQuestion.slice(markerIndex + marker.length).trim()
+
+  return {
+    prompt,
+    followUp: followUp.length ? followUp : null,
+  }
+}
+
 export async function generateExplanation(request: ExplainRequest): Promise<ExplainResponse> {
   if (!env.DEEPSEEK_API_KEY) {
     logger.warn('DEEPSEEK_API_KEY not configured. Falling back to stubbed explanation.')
@@ -15,7 +35,11 @@ export async function generateExplanation(request: ExplainRequest): Promise<Expl
     )
   }
 
-  const prompt = buildPrompt(request)
+  const { prompt: baseQuestion, followUp } = splitFollowUpQuestion(request)
+  const prompt = buildPrompt({
+    ...request,
+    question: baseQuestion,
+  })
 
   try {
     const response = await axios.post(
@@ -30,6 +54,14 @@ export async function generateExplanation(request: ExplainRequest): Promise<Expl
               'You are AlgoVision, an expert data structures and algorithms mentor. Provide concise but insightful walkthroughs.',
           },
           { role: 'user', content: prompt },
+          ...(followUp
+            ? [
+                {
+                  role: 'user',
+                  content: `The learner asks a follow-up question specifically about this step: "${followUp}". Respond in 3-4 sentences and address ONLY this question.`,
+                },
+              ]
+            : []),
         ],
       },
       {
