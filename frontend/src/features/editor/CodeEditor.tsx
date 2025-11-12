@@ -14,6 +14,7 @@ import {
   type TimelineEntry,
 } from '../../utils/buildTimeline'
 import clsx from 'classnames'
+import { createPortal } from 'react-dom'
 import { createRoot, type Root } from 'react-dom/client'
 import { explainTrace } from '../../lib/api-client'
 import type { ExecutionTrace } from '../../types'
@@ -70,53 +71,160 @@ const describeAction = (entry: TimelineEntry) => {
   }
 }
 
+const extractCodeSnippet = (source: string, lineNumber: number, radius = 4) => {
+  if (!source) return ''
+  const lines = source.split(/\r?\n/)
+  const targetIndex = Math.max(0, Math.min(lines.length - 1, lineNumber - 1))
+  const start = Math.max(0, targetIndex - radius)
+  const end = Math.min(lines.length, targetIndex + radius + 1)
+  return lines.slice(start, end).join('\n')
+}
+
+const truncateSource = (source: string, maxLines = 220) => {
+  const lines = source.split(/\r?\n/)
+  if (lines.length <= maxLines) return source
+  const headCount = Math.floor(maxLines / 2)
+  const tailCount = maxLines - headCount
+  const head = lines.slice(0, headCount)
+  const tail = lines.slice(-tailCount)
+  return `${head.join('\n')}\n// … trimmed for brevity …\n${tail.join('\n')}`
+}
+
+const summariseVariables = (variables: TimelineEntry['step']['variables']) => {
+  if (!variables.length) return 'No variables captured for this step.'
+  const previews = variables.slice(0, 6).map((variable) => {
+    const valuePreview =
+      variable.value === undefined ? 'undefined' : JSON.stringify(variable.value, null, 0)
+    return `${variable.name}=${valuePreview}`
+  })
+  const suffix = variables.length > previews.length ? ' …' : ''
+  return previews.join(', ') + suffix
+}
+
+const summariseArrays = (arrays: TimelineEntry['step']['arrays']) => {
+  if (!arrays.length) return 'No arrays captured for this step.'
+  const previews = arrays.slice(0, 3).map((array) => {
+    const head = array.values.slice(0, 6).map((value) => JSON.stringify(value)).join(', ')
+    const ellipsis = array.values.length > 6 ? ', …' : ''
+    return `${array.label}: [${head}${ellipsis}]`
+  })
+  const suffix = arrays.length > previews.length ? ' …' : ''
+  return previews.join(' | ') + suffix
+}
+
+const buildExplainPrompt = ({
+  algorithmName,
+  entry,
+  snippet,
+  fullSource,
+  changedSummary,
+  actionSummary,
+  previousSummary,
+}: {
+  algorithmName: string
+  entry: TimelineEntry
+  snippet: string
+  fullSource: string
+  changedSummary: string
+  actionSummary: string
+  previousSummary: string | null
+}) => {
+  const variableInfo = summariseVariables(entry.step.variables)
+  const arrayInfo = summariseArrays(entry.step.arrays)
+  const trimmedSource = truncateSource(fullSource)
+  const previousBlock = previousSummary ? `Previous step summary: ${previousSummary}\n` : ''
+
+  return `You are explaining a line of code to a beginner.
+Algorithm: ${algorithmName}
+Step summary: ${entry.summary}
+Action: ${actionSummary}
+Line: ${entry.step.line}
+What changed: ${changedSummary}
+${previousBlock}Key variables: ${variableInfo}
+Key arrays: ${arrayInfo}
+
+Important code snippet:
+\`\`\`javascript
+${snippet || '// snippet unavailable'}
+\`\`\`
+
+Trimmed source for extra context:
+\`\`\`javascript
+${trimmedSource}
+\`\`\`
+
+Write a short explanation using plain language. Structure it like this:
+• **What this line does** (1 sentence)
+• **Mini-example** using the current values (left=${entry.step.variables.find((v) => v.name === 'left')?.value ?? '?'} etc.) to show how the condition works
+• **What goes wrong if removed or changed** (1–2 sentences)
+
+Prefer bullets or short sentences over long paragraphs. Avoid generic phrases such as "loop iterates"; be specific about the condition and values shown above.`
+}
+
+const truncateText = (text: string, limit = 140) => {
+  if (text.length <= limit) return text
+  return `${text.slice(0, limit).trimEnd()}…`
+}
+
 const InlineDryRunCard = ({
   entry,
   previous,
   totalSteps,
   trace,
+  sourceCode,
 }: {
   entry: TimelineEntry
   previous: TimelineEntry | null
   totalSteps: number
   trace: ExecutionTrace | null
+  sourceCode: string
 }) => {
   const [aiSummary, setAiSummary] = useState<string | null>(null)
   const [aiError, setAiError] = useState<string | null>(null)
-  const [isLoading, setIsLoading] = useState(false)
+  const [aiLoading, setAiLoading] = useState(false)
   const explanationCacheRef = useRef<Map<string, string>>(new Map())
   const cacheKey = trace ? `${trace.algorithmName}-${entry.step.index}` : null
+  const [expandedCard, setExpandedCard] = useState<'changed' | 'why' | 'previous' | null>(null)
 
   useEffect(() => {
     if (!cacheKey) {
       setAiSummary(null)
       setAiError(null)
-      setIsLoading(false)
+      setAiLoading(false)
       return
     }
     const cached = explanationCacheRef.current.get(cacheKey) ?? null
     setAiSummary(cached)
     setAiError(null)
-    setIsLoading(false)
+    setAiLoading(false)
   }, [cacheKey])
 
   const handleExplain = async () => {
-    if (!trace || !cacheKey || isLoading) return
+    if (!trace || !cacheKey || aiLoading) return
     const cached = explanationCacheRef.current.get(cacheKey)
     if (cached) {
       setAiSummary(cached)
       setAiError(null)
       return
     }
-    setIsLoading(true)
+    setAiLoading(true)
     setAiError(null)
     try {
+      const snippet = extractCodeSnippet(sourceCode, entry.step.line)
+    const question = buildExplainPrompt({
+      algorithmName: trace?.algorithmName ?? 'Custom Algorithm',
+      entry,
+      snippet,
+      fullSource: sourceCode,
+      changedSummary: formatChangedSummary(entry),
+      actionSummary: describeAction(entry),
+      previousSummary: previous?.summary ?? null,
+    })
+
       const response = await explainTrace({
         trace,
         focusStepIndex: entry.step.index,
-        question:
-          entry.step.description ??
-          `Explain why this condition/step (action "${entry.step.action}" on line ${entry.step.line}) is required.`,
+        question,
       })
       const summary = response.reasoning.trim()
       explanationCacheRef.current.set(cacheKey, summary)
@@ -126,9 +234,120 @@ const InlineDryRunCard = ({
         error instanceof Error ? error.message : 'Unable to fetch AI insight. Please try again in a moment.',
       )
     } finally {
-      setIsLoading(false)
+      setAiLoading(false)
     }
   }
+
+  const handleExpand = (card: 'changed' | 'why' | 'previous') => {
+    setExpandedCard(card)
+  }
+
+  const closeExpanded = () => setExpandedCard(null)
+
+  const renderExpandedOverlay = () => {
+    if (!expandedCard) return null
+
+    let title = ''
+    let content: JSX.Element | string = ''
+
+    if (expandedCard === 'changed') {
+      title = 'What changed'
+      content = (
+        <div className="space-y-4 text-sm text-white/80">
+          <p>{formatChangedSummary(entry)}</p>
+          {entry.variableChanges.length ? (
+            <div>
+              <h4 className="text-xs uppercase tracking-[0.35em] text-white/50">Variable Changes</h4>
+              <ul className="mt-2 space-y-1">
+                {entry.variableChanges.map((change, index) => (
+                  <li key={`${change.name}-${index}`}>{formatVariableChange(change)}</li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+          {entry.step.arrays.length ? (
+            <div>
+              <h4 className="text-xs uppercase tracking-[0.35em] text-white/50">Array Snapshots</h4>
+              <div className="mt-2 space-y-2">
+                {entry.step.arrays.map((array) => (
+                  <div key={`${entry.step.id ?? entry.step.index}-${array.id}`} className="rounded-lg border border-white/10 bg-white/5 p-3">
+                    <p className="font-semibold text-white">{array.label}</p>
+                    <p className="mt-1 font-mono text-xs text-white/80">[{array.values.map((value) => JSON.stringify(value)).join(', ')}]</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      )
+    } else if (expandedCard === 'why') {
+      title = 'Why it matters'
+      content = (
+        <div className="space-y-4 text-sm text-white/80">
+          <p>{describeAction(entry)}</p>
+          {aiSummary ? (
+            <div className="rounded-lg border border-white/10 bg-white/5 p-3">
+              <h4 className="text-xs uppercase tracking-[0.35em] text-white/50">AI Explanation</h4>
+              <p className="mt-2 whitespace-pre-wrap text-white/80">{aiSummary}</p>
+            </div>
+          ) : null}
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation()
+              handleExplain()
+            }}
+            disabled={!trace || aiLoading}
+            className={clsx(
+              'inline-flex items-center gap-2 rounded-lg border border-white/15 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.25em] transition',
+              !trace || aiLoading ? 'cursor-not-allowed opacity-50' : 'hover:border-white/35 hover:text-white',
+            )}
+          >
+            {aiLoading ? 'Summarising…' : 'Refresh AI Explain'}
+          </button>
+          {aiError ? <p className="text-xs text-rose-300">{aiError}</p> : null}
+        </div>
+      )
+    } else if (expandedCard === 'previous') {
+      title = 'Previously'
+      content = (
+        <div className="space-y-4 text-sm text-white/80">
+          <p>{previous?.summary ?? 'No earlier context available.'}</p>
+        </div>
+      )
+    }
+
+    const overlay = (
+      <div
+        className="fixed inset-0 z-[3000] flex items-center justify-center bg-black/80 p-6"
+        onClick={closeExpanded}
+        role="presentation"
+      >
+        <div
+          className="relative w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-2xl border border-white/15 bg-[#0D1323] p-6 text-white shadow-[0_30px_60px_rgba(3,7,18,0.65)]"
+          onClick={(event) => event.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={closeExpanded}
+            className="absolute right-4 top-4 rounded-full border border-white/20 px-3 py-1 text-xs uppercase tracking-[0.3em] text-white/70 transition hover:border-white/50 hover:text-white"
+          >
+            Close
+          </button>
+          <h3 className="text-lg font-semibold uppercase tracking-[0.35em] text-white/70">{title}</h3>
+          <div className="mt-4">{content}</div>
+        </div>
+      </div>
+    )
+
+    if (typeof document !== 'undefined' && document.body) {
+      return createPortal(overlay, document.body)
+    }
+
+    return overlay
+  }
+
+  const changedSummary = formatChangedSummary(entry)
 
   return (
     <div className="dryrun-widget">
@@ -145,38 +364,65 @@ const InlineDryRunCard = ({
       </header>
 
       <section className="mt-4 grid gap-4 lg:grid-cols-[repeat(3,minmax(0,1fr))]">
-        <div className="rounded-2xl border border-white/10 bg-white/5 p-4 text-xs text-white/80">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => handleExpand('changed')}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') handleExpand('changed')
+          }}
+          className="cursor-pointer rounded-2xl border border-white/10 bg-white/5 p-4 text-left text-xs text-white/80 transition hover:border-white/20 hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
           <p className="text-[10px] uppercase tracking-[0.3em] text-white/55">What changed</p>
-          <p className="mt-2 text-sm leading-relaxed text-white/90">{formatChangedSummary(entry)}</p>
+          <p className="mt-2 text-sm leading-relaxed text-white/90">{truncateText(changedSummary, 160)}</p>
         </div>
-        <div className="rounded-2xl border border-white/10 bg-white/5 p-4 text-xs text-white/80">
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => handleExpand('why')}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' || event.key === ' ') handleExpand('why')
+          }}
+          className="cursor-pointer rounded-2xl border border-white/10 bg-white/5 p-4 text-left text-xs text-white/80 transition hover:border-white/20 hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+        >
           <p className="text-[10px] uppercase tracking-[0.3em] text-white/55">Why it matters</p>
           <p className="mt-2 text-sm leading-relaxed text-white/90">{describeAction(entry)}</p>
           <div className="mt-3 border-t border-white/10 pt-3">
             {aiSummary ? (
-              <p className="text-xs leading-relaxed text-white/80 whitespace-pre-wrap">{aiSummary}</p>
+              <p className="text-xs leading-relaxed text-white/80 whitespace-pre-wrap">{truncateText(aiSummary, 200)}</p>
             ) : (
               <button
                 type="button"
-                onClick={handleExplain}
-                disabled={!trace || isLoading}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  handleExplain()
+                }}
+                disabled={!trace || aiLoading}
                 className={clsx(
                   'inline-flex items-center gap-2 rounded-lg border border-white/15 px-3 py-1.5 text-[11px] font-semibold uppercase tracking-[0.25em] transition',
-                  !trace || isLoading
+                  !trace || aiLoading
                     ? 'cursor-not-allowed opacity-50'
                     : 'hover:border-white/35 hover:text-white',
                 )}
               >
-                {isLoading ? 'Summarising…' : 'AI Explain'}
+                {aiLoading ? 'Summarising…' : 'AI Explain'}
               </button>
             )}
             {aiError ? <p className="mt-2 text-xs text-rose-300">{aiError}</p> : null}
           </div>
         </div>
         {previous ? (
-          <div className="rounded-2xl border border-white/10 bg-white/5 p-4 text-xs text-white/75">
+          <div
+            role="button"
+            tabIndex={0}
+            onClick={() => handleExpand('previous')}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter' || event.key === ' ') handleExpand('previous')
+            }}
+            className="cursor-pointer rounded-2xl border border-white/10 bg-white/5 p-4 text-left text-xs text-white/75 transition hover:border-white/20 hover:bg-white/10 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+          >
             <p className="text-[10px] uppercase tracking-[0.3em] text-white/55">Previously</p>
-            <p className="mt-2 text-sm leading-relaxed text-white/90">{previous.summary}</p>
+            <p className="mt-2 text-sm leading-relaxed text-white/90">{truncateText(previous.summary ?? '', 160)}</p>
           </div>
         ) : null}
       </section>
@@ -250,6 +496,7 @@ const InlineDryRunCard = ({
         </section>
       ) : null}
 
+      {renderExpandedOverlay()}
     </div>
   )
 }
@@ -386,7 +633,13 @@ export function CodeEditor() {
     }
 
     widgetRootRef.current?.render(
-      <InlineDryRunCard entry={currentEntry} previous={previousEntry} totalSteps={totalSteps} trace={trace} />,
+      <InlineDryRunCard
+        entry={currentEntry}
+        previous={previousEntry}
+        totalSteps={totalSteps}
+        trace={trace}
+        sourceCode={code}
+      />,
     )
 
     if (contentWidgetRef.current) {
@@ -406,7 +659,7 @@ export function CodeEditor() {
       disposables.forEach((disposable) => disposable?.dispose())
       window.removeEventListener('resize', adjustWidgetPosition)
     }
-  }, [currentEntry, previousEntry, totalSteps, monacoInstance, trace])
+  }, [currentEntry, previousEntry, totalSteps, monacoInstance, trace, code])
 
   useEffect(() => {
     return () => {

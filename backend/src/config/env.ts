@@ -9,7 +9,7 @@ const envSchema = z.object({
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required').optional(),
   CORS_ORIGIN: z.string().default('*'),
   DEEPSEEK_API_KEY: z.string().optional(),
-  DEEPSEEK_MODEL: z.string().default('deepseek-coder-v2'),
+  DEEPSEEK_MODEL: z.string().default('deepseek-chat'),
 })
 
 export const env = envSchema.parse(process.env)
