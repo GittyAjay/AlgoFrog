@@ -51,7 +51,7 @@ export async function generateExplanation(request: ExplainRequest): Promise<Expl
           {
             role: 'system',
             content:
-              'You are AlgoVision, an expert data structures and algorithms mentor. Provide concise but insightful walkthroughs.',
+              'You are AlgoFrog, an expert data structures and algorithms mentor. Provide concise but insightful walkthroughs.',
           },
           { role: 'user', content: prompt },
           ...(followUp

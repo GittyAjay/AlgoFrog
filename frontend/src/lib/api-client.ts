@@ -1,7 +1,7 @@
 import type { ExplainRequest, ExplainResponse, ExecutionTrace, RunInputs } from '../types'
 import { runTraceLocally } from './mockTraceRunner'
 
-const API_BASE = import.meta.env.VITE_ALGOVISION_API ?? '/api'
+const API_BASE = import.meta.env.VITE_ALGOFROG_API ?? '/api'
 
 async function request<T>(path: string, options: RequestInit): Promise<T> {
   const response = await fetch(`${API_BASE}${path}`, {
@@ -27,7 +27,7 @@ export async function runAlgorithm(inputs: RunInputs): Promise<ExecutionTrace> {
       body: JSON.stringify(inputs),
     })
   } catch (error) {
-    console.warn('[AlgoVision] Falling back to local trace generator:', error)
+    console.warn('[AlgoFrog] Falling back to local trace generator:', error)
     return runTraceLocally(inputs)
   }
 }
@@ -39,7 +39,7 @@ export async function explainTrace(payload: ExplainRequest): Promise<ExplainResp
       body: JSON.stringify(payload),
     })
   } catch (error) {
-    console.warn('[AlgoVision] Explain fallback:', error)
+    console.warn('[AlgoFrog] Explain fallback:', error)
     return {
       reasoning:
         'AI explanations are not available in offline mode. Connect the backend DeepSeek integration to enable step-by-step reasoning.',

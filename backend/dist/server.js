@@ -41,7 +41,7 @@ function createServer() {
 if (require.main === module) {
     const app = createServer();
     const server = app.listen(env_1.env.PORT, () => {
-        logger_1.logger.info(`AlgoVision backend listening on port ${env_1.env.PORT}`);
+        logger_1.logger.info(`AlgoFrog backend listening on port ${env_1.env.PORT}`);
     });
     const shutdown = () => {
         logger_1.logger.info('Shutting down gracefully...');

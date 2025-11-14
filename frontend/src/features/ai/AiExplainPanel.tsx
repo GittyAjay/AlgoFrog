@@ -30,12 +30,12 @@ export function AiExplainPanel() {
         setMessages((prev) => [...prev, `You: ${question.trim()}`])
       }
 
-      setMessages((prev) => [...prev, `AlgoVision AI: ${response.reasoning}`])
+      setMessages((prev) => [...prev, `AlgoFrog AI: ${response.reasoning}`])
       setQuestion('')
     } catch (error) {
       setMessages((prev) => [
         ...prev,
-        `AlgoVision AI: Unable to reach DeepSeek service. ${String(error)}`,
+        `AlgoFrog AI: Unable to reach DeepSeek service. ${String(error)}`,
       ])
     } finally {
       setIsLoading(false)

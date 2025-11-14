@@ -675,7 +675,7 @@ export function CodeEditor() {
   const widgetElementRef = useRef<HTMLDivElement | null>(null)
   const contentWidgetRef = useRef<MonacoEditor.IContentWidget | null>(null)
   const widgetLineRef = useRef<number>(1)
-  const widgetIdRef = useRef<string>('algovision-dryrun-widget')
+  const widgetIdRef = useRef<string>('algofrog-dryrun-widget')
   const decorationIdsRef = useRef<string[]>([])
 
   const handleRun = async () => {

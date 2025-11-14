@@ -73,7 +73,7 @@ module.exports = async function run() {
         logs.push(args.map((item) => String(item)).join(' '));
     });
     try {
-        const runner = vm.run(runtime, 'algovision.js');
+        const runner = vm.run(runtime, 'algofrog.js');
         const { trace } = await runner();
         const executionTrace = normaliseTrace(trace ?? [], algorithmName, language);
         executionTrace.durationMs = Date.now() - started;

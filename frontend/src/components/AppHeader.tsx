@@ -11,7 +11,7 @@ export function AppHeader() {
       <div>
         <div className="flex items-center gap-2 text-sm uppercase tracking-[0.35em] text-white/50">
           <span className="inline-flex h-2 w-2 animate-pulse-glow rounded-full bg-accent shadow-[0_0_12px_rgba(92,108,255,.75)]" />
-          AlgoVision
+          AlgoFrog
         </div>
         <h1 className="mt-1 text-2xl font-semibold text-white">AI-Powered DSA Visualizer & Dry-run Studio</h1>
         <p className="text-sm text-white/60">

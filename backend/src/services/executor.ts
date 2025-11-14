@@ -69,7 +69,7 @@ function createReadlineModule(input: unknown) {
         try {
           handler(value)
         } catch (error) {
-          logger.warn({ err: error }, '[AlgoVision] Readline handler threw error')
+          logger.warn({ err: error }, '[AlgoFrog] Readline handler threw error')
         }
       })
     }
@@ -251,7 +251,7 @@ module.exports = async function run() {
   })
 
   try {
-    const runner = vm.run(runtime, 'algovision.js') as () => Promise<{ trace: RawTraceEntry[] }>
+    const runner = vm.run(runtime, 'algofrog.js') as () => Promise<{ trace: RawTraceEntry[] }>
     const { trace } = await runner()
     const executionTrace = normaliseTrace(trace ?? [], algorithmName, language)
     executionTrace.durationMs = Date.now() - started

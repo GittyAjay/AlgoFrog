@@ -39,7 +39,7 @@ async function generateExplanation(request) {
         messages: [
             {
                 role: 'system',
-                content: 'You are AlgoVision, an expert data structures and algorithms mentor. Provide concise but insightful walkthroughs.',
+                content: 'You are AlgoFrog, an expert data structures and algorithms mentor. Provide concise but insightful walkthroughs.',
             },
             { role: 'user', content: prompt },
         ],
