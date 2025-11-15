@@ -1,10 +1,10 @@
 import Editor, { useMonaco } from '@monaco-editor/react'
-import { Play, RotateCcw, ChevronLeft, ChevronRight } from 'lucide-react'
-import { useAtom, useAtomValue } from 'jotai'
+import { Play, RotateCcw, ChevronLeft, ChevronRight, Maximize2, Minimize2, LayoutGrid, Columns, Monitor } from 'lucide-react'
+import { useAtom, useAtomValue, useSetAtom } from 'jotai'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent } from 'react'
 import type { editor as MonacoEditor } from 'monaco-editor'
-import { codeAtom, activeLanguageAtom, initialInputAtom, traceAtom, currentStepIndexAtom } from '../../state/atoms'
+import { codeAtom, activeLanguageAtom, initialInputAtom, traceAtom, currentStepIndexAtom, editorFullScreenAtom, executionModeAtom, normalRunResultAtom, liveOutputAtom, languageOptions, layoutModeAtom } from '../../state/atoms'
 import { useTraceRunner } from '../../hooks/useTraceRunner'
 import { Panel } from '../../components/Panel'
 import {
@@ -28,6 +28,10 @@ const playgroundOptions = {
   automaticLayout: true,
   smoothScrolling: true,
   tabSize: 2,
+  readOnly: false,
+  contextmenu: true, // Enable context menu (right-click) which includes copy/paste
+  quickSuggestions: true,
+  wordWrap: 'on' as const,
 }
 
 const formatChangedSummary = (entry: TimelineEntry) => {
@@ -165,6 +169,102 @@ Prefer bullets or short sentences over long paragraphs. Avoid generic phrases su
 const truncateText = (text: string, limit = 140) => {
   if (text.length <= limit) return text
   return `${text.slice(0, limit).trimEnd()}…`
+}
+
+const LiveOutputPanel = ({ liveOutput, className = '' }: { liveOutput: { stdout: string; stderr: string; exitCode?: number; durationMs?: number; isRunning: boolean }; className?: string }) => {
+  const stdoutRef = useRef<HTMLPreElement>(null)
+  const stderrRef = useRef<HTMLPreElement>(null)
+
+  useEffect(() => {
+    // Auto-scroll to bottom when new output arrives
+    if (stdoutRef.current) {
+      stdoutRef.current.scrollTop = stdoutRef.current.scrollHeight
+    }
+    if (stderrRef.current) {
+      stderrRef.current.scrollTop = stderrRef.current.scrollHeight
+    }
+  }, [liveOutput.stdout, liveOutput.stderr])
+
+  return (
+    <div className={`rounded-xl border border-white/10 bg-black/40 p-4 flex flex-col ${className}`}>
+      <div className="mb-2 flex items-center justify-between flex-shrink-0">
+        <h3 className="text-sm font-semibold uppercase tracking-wide text-white/80">
+          Live Output {liveOutput.isRunning && <span className="ml-2 text-xs text-white/50">(Running...)</span>}
+        </h3>
+        {liveOutput.exitCode !== undefined && (
+          <div className="flex items-center gap-2 text-xs text-white/60">
+            <span>Exit Code: {liveOutput.exitCode}</span>
+            {liveOutput.durationMs && (
+              <>
+                <span>•</span>
+                <span>{liveOutput.durationMs}ms</span>
+              </>
+            )}
+          </div>
+        )}
+      </div>
+      <div className="flex-1 overflow-y-auto min-h-0">
+        {liveOutput.stderr ? (
+          <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 mb-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-red-400">Error/Stderr</p>
+            <pre
+              ref={stderrRef}
+              className="mt-2 whitespace-pre-wrap break-words text-sm text-red-300 font-mono"
+            >
+              {liveOutput.stderr}
+            </pre>
+          </div>
+        ) : null}
+        {liveOutput.stdout ? (
+          <div className={`rounded-lg border border-white/10 bg-white/5 p-3 ${liveOutput.isRunning ? 'animate-pulse' : ''}`}>
+            <pre
+              ref={stdoutRef}
+              className="whitespace-pre-wrap break-words text-sm text-white/90 font-mono"
+            >
+              {liveOutput.stdout}
+              {liveOutput.isRunning && <span className="inline-block w-2 h-4 bg-white/50 ml-1 animate-blink">|</span>}
+            </pre>
+          </div>
+        ) : liveOutput.isRunning ? (
+          <p className="text-sm text-white/60 italic">Waiting for output...</p>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+const NormalRunOutputPanel = ({ result, className = '' }: { result: { output: string; error?: string; exitCode: number; durationMs: number }; className?: string }) => {
+  return (
+    <div className={`rounded-xl border border-white/10 bg-black/40 p-4 flex flex-col ${className}`}>
+      <div className="mb-2 flex items-center justify-between flex-shrink-0">
+        <h3 className="text-sm font-semibold uppercase tracking-wide text-white/80">Output</h3>
+        <div className="flex items-center gap-2 text-xs text-white/60">
+          <span>Exit Code: {result.exitCode}</span>
+          <span>•</span>
+          <span>{result.durationMs}ms</span>
+        </div>
+      </div>
+      <div className="flex-1 overflow-y-auto min-h-0">
+        {result.error ? (
+          <div className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 mb-2">
+            <p className="text-xs font-semibold uppercase tracking-wide text-red-400">Error</p>
+            <pre className="mt-2 whitespace-pre-wrap break-words text-sm text-red-300 font-mono">
+              {result.error}
+            </pre>
+          </div>
+        ) : null}
+        {result.output ? (
+          <div className="rounded-lg border border-white/10 bg-white/5 p-3">
+            <pre className="whitespace-pre-wrap break-words text-sm text-white/90 font-mono">
+              {result.output}
+            </pre>
+          </div>
+        ) : !result.error ? (
+          <p className="text-sm text-white/60 italic">No output</p>
+        ) : null}
+      </div>
+    </div>
+  )
 }
 
 const InlineDryRunCard = ({
@@ -656,12 +756,97 @@ const InlineDryRunCard = ({
 
 export function CodeEditor() {
   const [code, setCode] = useAtom(codeAtom)
-  const [language] = useAtom(activeLanguageAtom)
+  const [language, setLanguage] = useAtom(activeLanguageAtom)
   const [input, setInput] = useAtom(initialInputAtom)
+  const [executionMode, setExecutionMode] = useAtom(executionModeAtom)
+  const [layoutMode, setLayoutMode] = useAtom(layoutModeAtom)
+  const normalRunResult = useAtomValue(normalRunResultAtom)
+  const liveOutput = useAtomValue(liveOutputAtom)
+  const setLiveOutput = useSetAtom(liveOutputAtom)
   const trace = useAtomValue(traceAtom)
   const [currentIndex, setCurrentIndex] = useAtom(currentStepIndexAtom)
+  const [isFullScreen, setIsFullScreen] = useAtom(editorFullScreenAtom)
   const { run, isPending } = useTraceRunner()
   const monacoInstance = useMonaco()
+  const autoRunTimeoutRef = useRef<NodeJS.Timeout | null>(null)
+  const isRunningRef = useRef(false)
+
+  // Track previous values to detect actual changes
+  const prevCodeRef = useRef(code)
+  const prevInputRef = useRef(input)
+  const prevLanguageRef = useRef(language.id)
+  const prevModeRef = useRef(executionMode)
+  const runRef = useRef(run)
+
+  // Keep refs updated
+  useEffect(() => {
+    runRef.current = run
+    isRunningRef.current = isPending
+  }, [run, isPending])
+
+  // Auto-switch to stacked layout when entering dry-run mode
+  useEffect(() => {
+    if (executionMode === 'dry-run' && layoutMode !== 'stacked') {
+      setLayoutMode('stacked')
+    }
+  }, [executionMode, layoutMode, setLayoutMode])
+
+  // Auto-run in live mode when code, input, or language changes
+  useEffect(() => {
+    const codeChanged = prevCodeRef.current !== code
+    const inputChanged = prevInputRef.current !== input
+    const languageChanged = prevLanguageRef.current !== language.id
+    const modeChanged = prevModeRef.current !== executionMode
+
+    // Update refs
+    prevCodeRef.current = code
+    prevInputRef.current = input
+    prevLanguageRef.current = language.id
+    prevModeRef.current = executionMode
+
+    if (executionMode === 'live' && code.trim()) {
+      // Only auto-run if something actually changed and we're not already running
+      if ((codeChanged || inputChanged || languageChanged || modeChanged) && !isRunningRef.current) {
+        // Clear previous output
+        setLiveOutput({ stdout: '', stderr: '', isRunning: false })
+        
+        // Clear any existing timeout
+        if (autoRunTimeoutRef.current) {
+          clearTimeout(autoRunTimeoutRef.current)
+        }
+        
+        // Auto-run after a short delay (debounce)
+        autoRunTimeoutRef.current = setTimeout(() => {
+          // Check if still not running before executing
+          if (!isRunningRef.current) {
+            isRunningRef.current = true
+            runRef.current()
+              .catch((err) => {
+                console.error('[AlgoFrog] Auto-run failed:', err)
+                isRunningRef.current = false
+              })
+              .finally(() => {
+                // Reset after a short delay to allow state to update
+                setTimeout(() => {
+                  isRunningRef.current = false
+                }, 100)
+              })
+          }
+        }, 500) // 500ms debounce
+      }
+      
+      return () => {
+        if (autoRunTimeoutRef.current) {
+          clearTimeout(autoRunTimeoutRef.current)
+        }
+      }
+    } else if (executionMode !== 'live') {
+      // Clear live output when switching away from live mode
+      if (modeChanged) {
+        setLiveOutput({ stdout: '', stderr: '', isRunning: false })
+      }
+    }
+  }, [code, input, language.id, executionMode, setLiveOutput])
 
   const timeline = useMemo(() => buildTimeline(trace), [trace])
   const totalSteps = timeline.length
@@ -671,6 +856,8 @@ export function CodeEditor() {
   const progress = totalSteps ? Math.round(((safeIndex + 1) / totalSteps) * 100) : 0
 
   const editorRef = useRef<MonacoEditor.IStandaloneCodeEditor | null>(null)
+  const editorContainerRef = useRef<HTMLDivElement | null>(null)
+  const panelContainerRef = useRef<HTMLDivElement | null>(null)
   const widgetRootRef = useRef<Root | null>(null)
   const widgetElementRef = useRef<HTMLDivElement | null>(null)
   const contentWidgetRef = useRef<MonacoEditor.IContentWidget | null>(null)
@@ -827,93 +1014,193 @@ export function CodeEditor() {
     }
   }, [])
 
-  return (
-    <Panel
-      title="Algorithm Editor"
-      description="Write or paste your algorithm. Run a dry run to see inline explanations next to the relevant lines."
-      allowOverflow
-      action={
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setCode('')}
-              className="inline-flex items-center gap-2 rounded-lg border border-white/10 px-3 py-1 text-xs font-medium text-white/70 transition hover:border-white/30 hover:text-white"
-            >
-              <RotateCcw className="size-4" />
-              Reset
-            </button>
-            <button
-              type="button"
-              onClick={handleRun}
-              disabled={isPending}
-              className="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-1.5 text-sm font-semibold text-white shadow-lg shadow-accent/40 transition hover:bg-accentMuted disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              <Play className="size-4 fill-white/30" />
-              {isPending ? 'Dry Running…' : 'Run Dry Run'}
-            </button>
-          </div>
+  // Helper functions for cross-browser fullscreen API
+  const getFullscreenElement = () => {
+    return (
+      document.fullscreenElement ||
+      (document as any).webkitFullscreenElement ||
+      (document as any).mozFullScreenElement ||
+      (document as any).msFullscreenElement
+    )
+  }
 
-          <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-1 text-xs text-white/70">
-            <button
-              type="button"
-              onClick={resetSteps}
-              disabled={!totalSteps || safeIndex === 0}
-              className={clsx(
-                'inline-flex items-center justify-center rounded-lg border border-white/10 px-2 py-1 transition',
-                safeIndex === 0 || !totalSteps
-                  ? 'cursor-not-allowed opacity-50'
-                  : 'hover:border-white/30 hover:text-white',
-              )}
-              title="Reset to first step"
-            >
-              Reset
-            </button>
-            <button
-              type="button"
-              onClick={goPrevious}
-              disabled={!totalSteps || safeIndex <= 0}
-              className={clsx(
-                'inline-flex items-center justify-center rounded-lg border border-white/10 px-2 py-1 transition',
-                safeIndex <= 0 || !totalSteps
-                  ? 'cursor-not-allowed opacity-50'
-                  : 'hover:border-white/30 hover:text-white',
-              )}
-            >
-              <ChevronLeft className="size-4" />
-            </button>
-            <span className="font-mono text-xs uppercase tracking-[0.3em] text-white/60">
-              {totalSteps ? `Step ${safeIndex + 1} of ${totalSteps}` : 'No trace yet'}
-            </span>
-            <button
-              type="button"
-              onClick={goNext}
-              disabled={!totalSteps || safeIndex >= totalSteps - 1}
-              className={clsx(
-                'inline-flex items-center justify-center rounded-lg border border-white/10 px-2 py-1 transition',
-                safeIndex >= totalSteps - 1 || !totalSteps
-                  ? 'cursor-not-allowed opacity-50'
-                  : 'hover:border-white/30 hover:text-white',
-              )}
-            >
-              <ChevronRight className="size-4" />
-            </button>
-          </div>
+  const requestFullscreen = (element: HTMLElement) => {
+    if (element.requestFullscreen) {
+      return element.requestFullscreen()
+    } else if ((element as any).webkitRequestFullscreen) {
+      return (element as any).webkitRequestFullscreen()
+    } else if ((element as any).mozRequestFullScreen) {
+      return (element as any).mozRequestFullScreen()
+    } else if ((element as any).msRequestFullscreen) {
+      return (element as any).msRequestFullscreen()
+    }
+    return Promise.reject(new Error('Fullscreen API not supported'))
+  }
 
-          <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-1 text-xs uppercase tracking-wider text-white/70">
-            <span className="size-2 rounded-full bg-lime-400" />
-            <span>{language.label ?? 'JavaScript'}</span>
-          </div>
+  const exitFullscreen = () => {
+    if (document.exitFullscreen) {
+      return document.exitFullscreen()
+    } else if ((document as any).webkitExitFullscreen) {
+      return (document as any).webkitExitFullscreen()
+    } else if ((document as any).mozCancelFullScreen) {
+      return (document as any).mozCancelFullScreen()
+    } else if ((document as any).msExitFullscreen) {
+      return (document as any).msExitFullscreen()
+    }
+    return Promise.reject(new Error('Fullscreen API not supported'))
+  }
 
-          {totalSteps ? (
-            <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-white/60">
-              {progress}% complete
-            </span>
-          ) : null}
-        </div>
+  const toggleFullScreen = async () => {
+    const container = panelContainerRef.current || editorContainerRef.current
+    if (!container) return
+
+    try {
+      if (getFullscreenElement()) {
+        // Unlock keyboard when exiting fullscreen
+        if ('keyboard' in navigator && 'unlock' in navigator.keyboard) {
+          try {
+            const unlockPromise = (navigator.keyboard as any).unlock()
+            if (unlockPromise && typeof unlockPromise.then === 'function') {
+              await unlockPromise
+            }
+          } catch (unlockError) {
+            // Ignore unlock errors
+            console.warn('Could not unlock keyboard:', unlockError)
+          }
+        }
+        await exitFullscreen()
+      } else {
+        await requestFullscreen(container)
+        // Lock keyboard to capture Ctrl+C and Ctrl+V in fullscreen
+        if ('keyboard' in navigator && 'lock' in navigator.keyboard) {
+          try {
+            await (navigator.keyboard as any).lock(['ControlLeft', 'ControlRight', 'KeyC', 'KeyV'])
+          } catch (keyboardError) {
+            // Keyboard lock might require user gesture or permission
+            console.warn('Could not lock keyboard:', keyboardError)
+          }
+        }
       }
-    >
-      <div className="mb-3 flex flex-wrap items-center gap-4">
+    } catch (error) {
+      console.error('Error toggling fullscreen:', error)
+    }
+  }
+
+  // Listen to fullscreen changes to sync state
+  useEffect(() => {
+    const handleFullscreenChange = async () => {
+      const isCurrentlyFullscreen = Boolean(getFullscreenElement())
+      setIsFullScreen(isCurrentlyFullscreen)
+
+      // Lock/unlock keyboard based on fullscreen state
+      if ('keyboard' in navigator) {
+        try {
+          if (isCurrentlyFullscreen && 'lock' in navigator.keyboard) {
+            // Lock keyboard to capture Ctrl+C and Ctrl+V in fullscreen
+            const lockPromise = (navigator.keyboard as any).lock(['ControlLeft', 'ControlRight', 'KeyC', 'KeyV'])
+            if (lockPromise && typeof lockPromise.then === 'function') {
+              await lockPromise
+            }
+          } else if (!isCurrentlyFullscreen && 'unlock' in navigator.keyboard) {
+            // Unlock keyboard when exiting fullscreen
+            const unlockPromise = (navigator.keyboard as any).unlock()
+            if (unlockPromise && typeof unlockPromise.then === 'function') {
+              await unlockPromise
+            }
+          }
+        } catch (keyboardError) {
+          // Keyboard lock might require user gesture or permission
+          console.warn('Could not manage keyboard lock:', keyboardError)
+        }
+      }
+    }
+
+    const events = ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange']
+    events.forEach((event) => {
+      document.addEventListener(event, handleFullscreenChange)
+    })
+
+    return () => {
+      events.forEach((event) => {
+        document.removeEventListener(event, handleFullscreenChange)
+      })
+      // Cleanup: unlock keyboard on unmount
+      if ('keyboard' in navigator && 'unlock' in navigator.keyboard) {
+        const unlockPromise = (navigator.keyboard as any).unlock()
+        if (unlockPromise && typeof unlockPromise.catch === 'function') {
+          unlockPromise.catch(() => {
+            // Ignore errors during cleanup
+          })
+        }
+      }
+    }
+  }, [setIsFullScreen])
+
+  const editorContent = (
+    <>
+      <div className={`flex flex-wrap items-center gap-4 ${isFullScreen ? 'mb-3 flex-shrink-0' : 'mb-3'}`}>
+        <div className="flex items-center gap-2">
+          <label className="text-[10px] uppercase tracking-widest text-white/40">Language</label>
+          <select
+            value={language.id}
+            onChange={(e) => {
+              const selected = languageOptions.find(l => l.id === e.target.value)
+              if (selected) setLanguage(selected)
+            }}
+            className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-white outline-none focus:border-white/30"
+          >
+            {languageOptions.map((lang) => (
+              <option key={lang.id} value={lang.id} className="bg-[#0D1323]">
+                {lang.label}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="flex items-center gap-2">
+          <label className="text-[10px] uppercase tracking-widest text-white/40">Mode</label>
+          <select
+            value={executionMode}
+            onChange={(e) => setExecutionMode(e.target.value as 'dry-run' | 'normal-run' | 'live')}
+            className="rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs text-white outline-none focus:border-white/30"
+          >
+            <option value="dry-run" className="bg-[#0D1323]">Dry Run</option>
+            <option value="normal-run" className="bg-[#0D1323]">Normal Run</option>
+            <option value="live" className="bg-[#0D1323]">Live</option>
+          </select>
+        </div>
+        <div className="flex items-center gap-2">
+          <label className="text-[10px] uppercase tracking-widest text-white/40">Layout</label>
+          <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 p-0.5">
+            <button
+              type="button"
+              onClick={() => setLayoutMode('stacked')}
+              className={`p-1.5 rounded transition ${layoutMode === 'stacked' ? 'bg-white/10 text-white' : 'text-white/60 hover:text-white'}`}
+              title="Stacked (Code above, Output below)"
+            >
+              <LayoutGrid className="size-3.5" />
+            </button>
+            {executionMode !== 'dry-run' && (
+              <button
+                type="button"
+                onClick={() => setLayoutMode('side-by-side')}
+                className={`p-1.5 rounded transition ${layoutMode === 'side-by-side' ? 'bg-white/10 text-white' : 'text-white/60 hover:text-white'}`}
+                title="Side by Side (Code left, Output right)"
+              >
+                <Columns className="size-3.5" />
+              </button>
+            )}
+            {executionMode !== 'dry-run' && (
+              <button
+                type="button"
+                onClick={() => setLayoutMode('output-only')}
+                className={`p-1.5 rounded transition ${layoutMode === 'output-only' ? 'bg-white/10 text-white' : 'text-white/60 hover:text-white'}`}
+                title="Output Only"
+              >
+                <Monitor className="size-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
         <label className="flex flex-1 items-center gap-2 rounded-xl border border-white/10 bg-surfaceMuted/60 px-3 py-2 text-xs text-white/70">
           <span className="uppercase tracking-widest text-[10px] text-white/40">Input</span>
           <input
@@ -926,19 +1213,316 @@ export function CodeEditor() {
         </label>
       </div>
 
-      <div className="relative h-[calc(100vh-280px)] min-h-[520px] overflow-visible rounded-xl border border-white/5 bg-black/40">
-        <Editor
-          value={code}
-          onChange={(value) => setCode(value ?? '')}
-          defaultLanguage={language.monaco}
-          height="100%"
-          theme="vs-dark"
-          options={playgroundOptions}
-          onMount={onEditorMount}
-        />
-      </div>
-    </Panel>
+      {layoutMode === 'side-by-side' ? (
+        <div className="flex gap-4 h-[calc(100vh-280px)] min-h-[520px]">
+          <div 
+            ref={editorContainerRef}
+            className={`relative rounded-xl border border-white/5 bg-black/40 flex-1 min-h-0 overflow-visible`}
+          >
+            <Editor
+              key={`editor-side-${language.id}`}
+              value={code}
+              onChange={(value) => setCode(value ?? '')}
+              language={language.monaco}
+              height="100%"
+              theme="vs-dark"
+              options={playgroundOptions}
+              onMount={onEditorMount}
+            />
+          </div>
+          <div className="flex-1 min-h-0 flex flex-col">
+            {executionMode === 'live' && (
+              <LiveOutputPanel liveOutput={liveOutput} className="flex-1 flex flex-col overflow-hidden" />
+            )}
+            {executionMode === 'normal-run' && normalRunResult && (
+              <NormalRunOutputPanel result={normalRunResult} className="flex-1 flex flex-col overflow-hidden" />
+            )}
+            {executionMode === 'dry-run' && (
+              <div className="rounded-xl border border-white/10 bg-black/40 p-4 flex-1 flex items-center justify-center">
+                <p className="text-sm text-white/60 italic">Dry run mode - use stacked layout to see trace</p>
+              </div>
+            )}
+            {executionMode !== 'dry-run' && executionMode !== 'live' && !normalRunResult && (
+              <div className="rounded-xl border border-white/10 bg-black/40 p-4 flex-1 flex items-center justify-center">
+                <p className="text-sm text-white/60 italic">No output yet. Click Run to execute.</p>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : layoutMode === 'output-only' ? (
+        <div className="h-[calc(100vh-280px)] min-h-[520px] overflow-y-auto">
+          {executionMode === 'live' && (
+            <LiveOutputPanel liveOutput={liveOutput} />
+          )}
+          {executionMode === 'normal-run' && normalRunResult && (
+            <NormalRunOutputPanel result={normalRunResult} />
+          )}
+          {executionMode === 'dry-run' && (
+            <div className="rounded-xl border border-white/10 bg-black/40 p-4">
+              <p className="text-sm text-white/60 italic">Dry run mode - use stacked layout to see trace</p>
+            </div>
+          )}
+          {executionMode !== 'dry-run' && executionMode !== 'live' && !normalRunResult && (
+            <div className="rounded-xl border border-white/10 bg-black/40 p-4">
+              <p className="text-sm text-white/60 italic">No output yet. Click Run to execute.</p>
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
+          <div 
+            ref={editorContainerRef}
+            className={`relative rounded-xl border border-white/5 bg-black/40 ${isFullScreen ? 'flex-1 min-h-0 overflow-hidden' : 'h-[calc(100vh-280px)] min-h-[520px] overflow-visible'}`}
+          >
+            <Editor
+              key={`editor-stacked-${language.id}`}
+              value={code}
+              onChange={(value) => setCode(value ?? '')}
+              language={language.monaco}
+              height="100%"
+              theme="vs-dark"
+              options={playgroundOptions}
+              onMount={onEditorMount}
+            />
+          </div>
+          {executionMode === 'live' && (
+            <LiveOutputPanel liveOutput={liveOutput} className="mt-4" />
+          )}
+          {executionMode === 'normal-run' && normalRunResult && (
+            <NormalRunOutputPanel result={normalRunResult} className="mt-4" />
+          )}
+        </>
+      )}
+    </>
   )
+
+  const panelContent = (
+    <div 
+      ref={panelContainerRef}
+      className={isFullScreen ? 'fixed inset-0 z-[2000] flex flex-col bg-background' : undefined}
+    >
+      {isFullScreen && (
+        <div className="flex items-center justify-between border-b border-white/5 px-5 py-3 bg-surface/60 flex-shrink-0">
+          <div>
+            <h2 className="text-sm font-semibold uppercase tracking-wide text-white/80">Algorithm Editor</h2>
+            <p className="text-xs text-white/60">Write or paste your algorithm. Run a dry run to see inline explanations next to the relevant lines.</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-3">
+            <button
+              type="button"
+              onClick={toggleFullScreen}
+              className="inline-flex items-center gap-2 rounded-lg border border-white/10 px-3 py-1 text-xs font-medium text-white/70 transition hover:border-white/30 hover:text-white"
+              title="Exit full screen"
+            >
+              <Minimize2 className="size-4" />
+            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setCode('')}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/10 px-3 py-1 text-xs font-medium text-white/70 transition hover:border-white/30 hover:text-white"
+              >
+                <RotateCcw className="size-4" />
+                Reset
+              </button>
+              <button
+                type="button"
+                onClick={handleRun}
+                disabled={isPending}
+                className="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-1.5 text-sm font-semibold text-white shadow-lg shadow-accent/40 transition hover:bg-accentMuted disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <Play className="size-4 fill-white/30" />
+                {isPending 
+                  ? executionMode === 'dry-run' 
+                    ? 'Dry Running…' 
+                    : executionMode === 'live'
+                    ? 'Running Live…'
+                    : 'Running…'
+                  : executionMode === 'dry-run'
+                  ? 'Run Dry Run'
+                  : executionMode === 'live'
+                  ? 'Run Live'
+                  : 'Run'}
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-1 text-xs text-white/70">
+              <button
+                type="button"
+                onClick={resetSteps}
+                disabled={!totalSteps || safeIndex === 0}
+                className={clsx(
+                  'inline-flex items-center justify-center rounded-lg border border-white/10 px-2 py-1 transition',
+                  safeIndex === 0 || !totalSteps
+                    ? 'cursor-not-allowed opacity-50'
+                    : 'hover:border-white/30 hover:text-white',
+                )}
+                title="Reset to first step"
+              >
+                Reset
+              </button>
+              <button
+                type="button"
+                onClick={goPrevious}
+                disabled={!totalSteps || safeIndex <= 0}
+                className={clsx(
+                  'inline-flex items-center justify-center rounded-lg border border-white/10 px-2 py-1 transition',
+                  safeIndex <= 0 || !totalSteps
+                    ? 'cursor-not-allowed opacity-50'
+                    : 'hover:border-white/30 hover:text-white',
+                )}
+              >
+                <ChevronLeft className="size-4" />
+              </button>
+              <span className="font-mono text-xs uppercase tracking-[0.3em] text-white/60">
+                {totalSteps ? `Step ${safeIndex + 1} of ${totalSteps}` : 'No trace yet'}
+              </span>
+              <button
+                type="button"
+                onClick={goNext}
+                disabled={!totalSteps || safeIndex >= totalSteps - 1}
+                className={clsx(
+                  'inline-flex items-center justify-center rounded-lg border border-white/10 px-2 py-1 transition',
+                  safeIndex >= totalSteps - 1 || !totalSteps
+                    ? 'cursor-not-allowed opacity-50'
+                    : 'hover:border-white/30 hover:text-white',
+                )}
+              >
+                <ChevronRight className="size-4" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-1 text-xs uppercase tracking-wider text-white/70">
+              <span className="size-2 rounded-full bg-lime-400" />
+              <span>{language.label ?? 'JavaScript'}</span>
+            </div>
+
+            {totalSteps ? (
+              <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-white/60">
+                {progress}% complete
+              </span>
+            ) : null}
+          </div>
+        </div>
+      )}
+      <Panel
+        title={isFullScreen ? undefined : "Algorithm Editor"}
+        description={isFullScreen ? undefined : "Write or paste your algorithm. Run a dry run to see inline explanations next to the relevant lines."}
+        allowOverflow
+        className={isFullScreen ? 'flex-1 flex flex-col overflow-hidden rounded-none border-0 m-0 h-full' : ''}
+        action={
+          !isFullScreen ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={toggleFullScreen}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/10 px-3 py-1 text-xs font-medium text-white/70 transition hover:border-white/30 hover:text-white"
+                title="Enter full screen"
+              >
+                <Maximize2 className="size-4" />
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCode('')}
+                  className="inline-flex items-center gap-2 rounded-lg border border-white/10 px-3 py-1 text-xs font-medium text-white/70 transition hover:border-white/30 hover:text-white"
+                >
+                  <RotateCcw className="size-4" />
+                  Reset
+                </button>
+                <button
+                  type="button"
+                  onClick={handleRun}
+                  disabled={isPending}
+                  className="inline-flex items-center gap-2 rounded-lg bg-accent px-4 py-1.5 text-sm font-semibold text-white shadow-lg shadow-accent/40 transition hover:bg-accentMuted disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  <Play className="size-4 fill-white/30" />
+                  {isPending 
+                    ? executionMode === 'dry-run' 
+                      ? 'Dry Running…' 
+                      : executionMode === 'live'
+                      ? 'Running Live…'
+                      : 'Running…'
+                    : executionMode === 'dry-run'
+                    ? 'Run Dry Run'
+                    : executionMode === 'live'
+                    ? 'Run Live'
+                    : 'Run'}
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-1 text-xs text-white/70">
+                <button
+                  type="button"
+                  onClick={resetSteps}
+                  disabled={!totalSteps || safeIndex === 0}
+                  className={clsx(
+                    'inline-flex items-center justify-center rounded-lg border border-white/10 px-2 py-1 transition',
+                    safeIndex === 0 || !totalSteps
+                      ? 'cursor-not-allowed opacity-50'
+                      : 'hover:border-white/30 hover:text-white',
+                  )}
+                  title="Reset to first step"
+                >
+                  Reset
+                </button>
+                <button
+                  type="button"
+                  onClick={goPrevious}
+                  disabled={!totalSteps || safeIndex <= 0}
+                  className={clsx(
+                    'inline-flex items-center justify-center rounded-lg border border-white/10 px-2 py-1 transition',
+                    safeIndex <= 0 || !totalSteps
+                      ? 'cursor-not-allowed opacity-50'
+                      : 'hover:border-white/30 hover:text-white',
+                  )}
+                >
+                  <ChevronLeft className="size-4" />
+                </button>
+                <span className="font-mono text-xs uppercase tracking-[0.3em] text-white/60">
+                  {totalSteps ? `Step ${safeIndex + 1} of ${totalSteps}` : 'No trace yet'}
+                </span>
+                <button
+                  type="button"
+                  onClick={goNext}
+                  disabled={!totalSteps || safeIndex >= totalSteps - 1}
+                  className={clsx(
+                    'inline-flex items-center justify-center rounded-lg border border-white/10 px-2 py-1 transition',
+                    safeIndex >= totalSteps - 1 || !totalSteps
+                      ? 'cursor-not-allowed opacity-50'
+                      : 'hover:border-white/30 hover:text-white',
+                  )}
+                >
+                  <ChevronRight className="size-4" />
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/5 px-3 py-1 text-xs uppercase tracking-wider text-white/70">
+                <span className="size-2 rounded-full bg-lime-400" />
+                <span>{language.label ?? 'JavaScript'}</span>
+              </div>
+
+              {totalSteps ? (
+                <span className="rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-white/60">
+                  {progress}% complete
+                </span>
+              ) : null}
+            </div>
+          ) : null
+        }
+      >
+        {isFullScreen ? (
+          <div className="flex-1 flex flex-col overflow-hidden min-h-0 h-full">
+            {editorContent}
+          </div>
+        ) : (
+          editorContent
+        )}
+      </Panel>
+    </div>
+  )
+
+  return panelContent
 }
 
 

@@ -1,4 +1,4 @@
-export type LanguageId = 'javascript'
+export type LanguageId = 'javascript' | 'cpp' | 'c' | 'java' | 'python' | 'typescript'
 
 export type LanguageOption = {
   id: LanguageId
@@ -58,10 +58,20 @@ export type PlayerState = {
   lastUpdated: number
 }
 
+export type ExecutionMode = 'dry-run' | 'normal-run' | 'live'
+
 export type RunInputs = {
   code: string
   language: LanguageId
   input: string
+  mode?: ExecutionMode
+}
+
+export type NormalRunResult = {
+  output: string
+  error?: string
+  exitCode: number
+  durationMs: number
 }
 
 export type AlgorithmExample = {

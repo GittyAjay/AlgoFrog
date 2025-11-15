@@ -1,4 +1,4 @@
-export type LanguageId = 'javascript'
+export type LanguageId = 'javascript' | 'cpp' | 'c' | 'java' | 'python' | 'typescript'
 
 export type TraceAction =
   | 'compare'
@@ -44,12 +44,22 @@ export type ExecutionTrace = {
   metadata?: Record<string, unknown>
 }
 
+export type ExecutionMode = 'dry-run' | 'normal-run' | 'live'
+
 export type RunRequest = {
   code: string
   language: LanguageId
   input: string
   sessionId?: string
   title?: string
+  mode?: ExecutionMode
+}
+
+export type NormalRunResult = {
+  output: string
+  error?: string
+  exitCode: number
+  durationMs: number
 }
 
 export type RunResponse = ExecutionTrace & {

@@ -29,7 +29,7 @@ export function Panel({ title, description, action, children, className, allowOv
         </header>
       )}
 
-      <div className="p-4">{children}</div>
+      <div className={className?.includes('flex') ? 'flex-1 flex flex-col min-h-0 p-4' : 'p-4'}>{children}</div>
     </section>
   )
 }

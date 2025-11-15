@@ -51,7 +51,7 @@ export async function generateExplanation(request: ExplainRequest): Promise<Expl
           {
             role: 'system',
             content:
-              'You are AlgoFrog, an expert data structures and algorithms mentor. Provide concise but insightful walkthroughs.',
+              'You are AlgoFrog, an expert data structures and algorithms mentor. Provide concise but insightful walkthroughs.\n\nIMPORTANT FORMATTING RULES:\n- Always format your responses using bullet points (•) or numbered lists for better readability\n- Break down complex explanations into clear, digestible points\n- Use sub-bullets when explaining nested concepts\n- Keep each bullet point concise (1-2 sentences max)\n- Use code blocks for code examples\n- Structure your response with clear sections\n- Make it easy to scan and understand quickly',
           },
           { role: 'user', content: prompt },
           ...(followUp
@@ -69,7 +69,7 @@ export async function generateExplanation(request: ExplainRequest): Promise<Expl
           Authorization: `Bearer ${env.DEEPSEEK_API_KEY}`,
           'Content-Type': 'application/json',
         },
-        timeout: 12_000,
+        timeout: 30_000, // Increased timeout for longer requests
       },
     )
 
@@ -83,11 +83,15 @@ export async function generateExplanation(request: ExplainRequest): Promise<Expl
     if (axios.isAxiosError(error)) {
       const status = error.response?.status
       const body = error.response?.data
+      const isAborted = error.code === 'ECONNABORTED' || error.message === 'aborted'
+      
       logger.error(
         {
           status,
           body,
           message: error.message,
+          code: error.code,
+          isAborted,
         },
         'DeepSeek explain request failed',
       )
@@ -153,6 +157,73 @@ function buildFallbackReasoning(request: ExplainRequest, reason: string): Explai
       'Could we simplify this step?',
       'What happens if this branch is removed?',
     ],
+  }
+}
+
+export async function generateGeneralChat(question: string): Promise<string> {
+  if (!env.DEEPSEEK_API_KEY) {
+    logger.warn('DEEPSEEK_API_KEY not configured. Falling back to stubbed response.')
+    return 'AI chat is unavailable because DEEPSEEK_API_KEY is not configured on the server. Please configure the API key to use the AI Mentor feature.'
+  }
+
+  try {
+    const response = await axios.post(
+      DEEPSEEK_ENDPOINT,
+      {
+        model: env.DEEPSEEK_MODEL,
+        temperature: 0.7,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'You are AlgoFrog, an expert data structures and algorithms mentor. Help learners understand algorithms, data structures, and programming concepts.\n\nIMPORTANT FORMATTING RULES:\n- Always format your responses using bullet points (•) or numbered lists for better readability\n- Break down complex explanations into clear, digestible points\n- Use sub-bullets when explaining nested concepts\n- Keep each bullet point concise (1-2 sentences max)\n- Use code blocks for code examples\n- Structure your response with clear sections using headings or bold text\n- Make it easy to scan and understand quickly\n\nIf asked about code, explain concepts point-by-point, suggest improvements in a structured list, or help debug issues step-by-step.',
+          },
+          { role: 'user', content: question },
+        ],
+      },
+      {
+        headers: {
+          Authorization: `Bearer ${env.DEEPSEEK_API_KEY}`,
+          'Content-Type': 'application/json',
+        },
+        timeout: 30_000, // Increased timeout for longer code/questions
+      },
+    )
+
+    return response.data?.choices?.[0]?.message?.content ?? 'Response unavailable.'
+  } catch (error) {
+    if (axios.isAxiosError(error)) {
+      const status = error.response?.status
+      const isAborted = error.code === 'ECONNABORTED' || error.message === 'aborted'
+      
+      logger.error(
+        {
+          status,
+          body: error.response?.data,
+          message: error.message,
+          code: error.code,
+          isAborted,
+        },
+        'DeepSeek chat request failed',
+      )
+
+      if (isAborted) {
+        return 'The request took too long to process. The code or question might be too long. Try asking a shorter question or breaking it into smaller parts.'
+      }
+
+      if (status === 401 || status === 403) {
+        return 'DeepSeek rejected the request. Verify the DEEPSEEK_API_KEY and account permissions.'
+      }
+      
+      if (status === 429) {
+        return 'Rate limit exceeded. Please wait a moment and try again.'
+      }
+      
+      return 'DeepSeek could not process the request. Try again shortly or review the backend logs for details.'
+    }
+
+    logger.error({ err: error }, 'Unexpected DeepSeek error')
+    return 'Unable to reach DeepSeek service. Please try again later.'
   }
 }
 

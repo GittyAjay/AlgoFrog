@@ -23,7 +23,14 @@ export function createServer() {
   app.use(express.json({ limit: '1mb' }))
   app.use(express.urlencoded({ extended: true }))
   app.use(helmet())
-  app.use(compression())
+  
+  // Compression middleware - skip for /run route to avoid interfering with SSE
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/run')) {
+      return next()
+    }
+    return compression()(req, res, next)
+  })
 
   app.get('/health', (_req, res) => {
     res.json({ status: 'ok', timestamp: new Date().toISOString() })
